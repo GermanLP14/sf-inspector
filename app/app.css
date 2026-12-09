@@ -1708,3 +1708,51 @@ div.f-editor { display: flex; flex-wrap: wrap; gap: 2px 10px; max-height: 200px;
 .rel-more { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--accent); text-decoration: none; }
 .rel-more .ico { width: 13px; height: 13px; }
 .rel-more:hover { text-decoration: underline; }
+
+/* ───────── Panel lateral del navegador (body.side): entre ~320 y ~700 px de ancho.
+   Chrome ya muestra el nombre y el ícono de la extensión arriba del panel, así que se oculta la marca. */
+body.side .backdrop .orb { opacity: .35; }
+body.side .topbar { flex-wrap: wrap; justify-content: space-between; gap: 6px 4px; padding: 8px 10px; }
+body.side .brand, body.side .topbar > .spacer { display: none; }
+body.side .org { flex: 1 1 100%; min-width: 0; }
+body.side .org-pill { width: 100%; padding: 4px 10px 4px 4px; gap: 8px; }
+body.side .org-avatar { width: 28px; height: 28px; font-size: 11px; }
+body.side .org-text { display: flex; flex: 1; }
+body.side .org-caret { display: block; margin-left: auto; }
+body.side .org-name, body.side .org-user { max-width: 100%; }
+body.side .org-menu { left: 0; right: 0; width: auto; transform-origin: top left; z-index: 10; } /* por encima de la fila de botones */
+body.side .icon-btn { width: 34px; height: 34px; border-radius: 10px; }
+body.side .icon-btn .ico { width: 17px; height: 17px; }
+body.side .lang-select { height: 34px; padding: 0 2px 0 6px; border-radius: 10px; }
+body.side .lang-select .ico { display: none; }
+body.side .lang-select select { font-size: 12px; }
+body.side main { padding: 0 10px 48px; }
+body.side .hero { padding: 12px 0 10px; gap: 10px; }
+body.side .hero-title, body.side .hero-sub, body.side .picker-hint { display: none; }
+body.side .picker-wrap { width: 100%; }
+body.side .type-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+body.side .results-head { gap: 8px; }
+body.side .rh-title h2 { font-size: 18px; }
+body.side .toolbar-row { gap: 6px; }
+body.side .field { min-width: 0; max-width: none; flex: 1 1 150px; }
+body.side .combo-sm { min-width: 0; flex: 1 1 180px; }
+body.side .c-name { min-width: 180px; }
+body.side .table-scroll { max-height: calc(100vh - 250px); }
+body.side .toasts { left: 10px; right: 10px; bottom: 10px; align-items: stretch; }
+@media (min-width: 620px) {
+  /* Panel ancho: org y herramientas en una sola fila */
+  body.side .org { flex: 1 1 220px; }
+  body.side .topbar { justify-content: flex-start; }
+}
+
+/* Aviso del panel lateral: la pestaña activa es de otra org */
+.side-hint {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 10px 0; padding: 8px 8px 8px 12px;
+  border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); background: var(--accent-soft);
+  font-size: 12.5px; color: var(--text-2); position: relative; z-index: 50;
+}
+.side-hint > .ico { width: 16px; height: 16px; color: var(--accent); flex: none; }
+.side-hint > span:not(.kind) { flex: 1 1 160px; min-width: 0; }
+.side-hint b { color: var(--text); }
+.side-hint .ghost-btn { height: 30px; padding: 0 11px; font-size: 12.5px; margin-left: auto; }
+.side-hint .icon-btn { width: 30px; height: 30px; border-radius: 9px; }

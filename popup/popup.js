@@ -2,8 +2,9 @@ import { getSessionForHost, listSessions, isSessionAlive, describeHost, isSalesf
 import { L, lang, setLang, translateStatic } from "../lib/i18n.js";
 import { $, icon, esc, initials, hydrateIcons, storage, highlight } from "../app/ui.js";
 import { DEFAULT_FAVS, FAV_SLOTS, GROUPS, SF_PAGES, catalog, favById, normalizeFavs } from "./favorites.js";
+import { openSidePanel, sidePanelSupported } from "../lib/side-panel.js";
 
-const state = { tab: null, current: null, onSalesforce: false, sessions: null, favs: DEFAULT_FAVS, favEdit: null };
+const state = { tab: null, current: null, onSalesforce: false, sessions: null, favs: DEFAULT_FAVS, favEdit: null, openIn: "tab" };
 
 init();
 
@@ -30,7 +31,11 @@ async function init() {
   }
   state.onSalesforce = isSalesforceHost(hostname);
   state.current = state.onSalesforce ? await getSessionForHost(hostname) : null;
-  state.favs = normalizeFavs((await chrome.storage.local.get("favShortcuts")).favShortcuts);
+  const stored = await chrome.storage.local.get(["favShortcuts", "openIn"]);
+  state.favs = normalizeFavs(stored.favShortcuts);
+  // La 0.5.1 lo guardaba como settings.openIn = "panel": se respeta al actualizar.
+  const wantsSide = stored.openIn ? stored.openIn === "side" : settings.openIn === "panel";
+  state.openIn = sidePanelSupported() && wantsSide ? "side" : "tab";
   render(); // se muestra enseguida; las sesiones se verifican con Salesforce y se actualiza
 
   // Solo se listan orgs cuya sesión sigue viva (la cookie puede quedar aunque la sesión haya expirado).
@@ -64,6 +69,7 @@ function render() {
     return;
   }
   main.innerHTML = `
+    ${whereHtml()}
     <section class="pp-current">${currentHtml()}</section>
     <div class="pp-label">${esc(state.current ? L("Otras orgs con sesión activa", "Other orgs with an active session") : L("Orgs con sesión activa", "Orgs with an active session"))}</div>
     <div class="pp-list">${
@@ -88,6 +94,18 @@ function render() {
     }</div>`;
 }
 
+/** Dónde se abre el explorador: en una pestaña nueva o en el panel lateral del navegador. */
+function whereHtml() {
+  if (!sidePanelSupported()) return "";
+  const opt = (value, ic, label, title) =>
+    `<button type="button" role="radio" aria-checked="${state.openIn === value}" class="${state.openIn === value ? "on" : ""}" data-where="${value}" title="${esc(title)}">${icon(ic)}<span>${esc(label)}</span></button>`;
+  return `<div class="pp-where" role="radiogroup" aria-label="${esc(L("Abrir en", "Open in"))}">
+    <span class="pp-where-label">${esc(L("Abrir en", "Open in"))}</span>
+    ${opt("tab", "app-window", L("Pestaña", "Tab"), L("Abrir en una pestaña nueva (Alt+Shift+O)", "Open in a new tab (Alt+Shift+O)"))}
+    ${opt("side", "panel-right", L("Panel lateral", "Side panel"), L("Abrir al costado de la página, sin salir de Salesforce (Alt+Shift+L)", "Open next to the page, without leaving Salesforce (Alt+Shift+L)"))}
+  </div>`;
+}
+
 function currentHtml() {
   const session = state.current;
   if (session) {
@@ -98,7 +116,9 @@ function currentHtml() {
         <div class="pp-org-text"><b>${esc(info.name)}</b><span>${esc(session.host)}</span></div>
         <span class="kind kind-${info.kindKey}">${esc(info.kind)}</span>
       </div>
-      <button class="pp-primary" data-host="${esc(session.host)}">${icon("search")}${esc(L("Explorar esta org", "Explore this org"))}<span class="pp-enter">Enter ↵</span></button>
+      <button class="pp-primary" data-host="${esc(session.host)}">${
+        state.openIn === "side" ? `${icon("panel-right")}${esc(L("Abrir en el panel lateral", "Open in the side panel"))}` : `${icon("search")}${esc(L("Explorar esta org", "Explore this org"))}`
+      }<span class="pp-enter">Enter ↵</span></button>
       <div class="pp-fav-head"><span>${esc(L("Favoritos", "Favorites"))}</span>
         <button type="button" class="pp-link" data-act="edit-favs" title="${esc(L("Elegir los 4 atajos", "Choose the 4 shortcuts"))}">${icon("pencil")}${esc(L("Editar", "Edit"))}</button></div>
       <div class="pp-tools">${state.favs
@@ -186,6 +206,14 @@ async function onClick(e) {
     state.favEdit = null;
     return render();
   }
+  const where = t("[data-where]");
+  if (where) {
+    state.openIn = where.dataset.where;
+    chrome.storage.local.set({ openIn: state.openIn });
+    // Elegir "Panel lateral" estando en una org lo abre en el momento: no hace falta otro click.
+    if (state.openIn === "side" && state.current) return openExplorer(state.current.host);
+    return render();
+  }
   if (t('[data-act="edit-favs"]')) {
     state.favEdit = { slots: [...state.favs], active: 0, q: "" };
     return render();
@@ -215,6 +243,17 @@ async function onClick(e) {
 }
 
 function openExplorer(host, open = null, hash = "") {
+  if (state.openIn === "side" && state.tab && sidePanelSupported()) {
+    // Síncrono hasta acá: Chrome solo abre el panel como respuesta directa al click o a la tecla.
+    openSidePanel({ windowId: state.tab.windowId }, { host, open, hash })
+      .then(() => window.close())
+      .catch(() => openInTab(host, open, hash));
+    return;
+  }
+  openInTab(host, open, hash);
+}
+
+function openInTab(host, open = null, hash = "") {
   chrome.tabs.create({
     url: chrome.runtime.getURL(`app/app.html?host=${encodeURIComponent(host)}${open ? `&open=${encodeURIComponent(open)}` : ""}${hash}`),
     index: state.tab ? state.tab.index + 1 : undefined,

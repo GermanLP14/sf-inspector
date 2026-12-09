@@ -48,6 +48,7 @@
     <button class="icon-btn" id="open-ide" type="button" title="IDE: Apex, triggers, LWC, Aura y Visualforce (Alt+I)" data-en-title="IDE: Apex, triggers, LWC, Aura and Visualforce (Alt+I)"><i data-icon="code"></i></button>
     <button class="icon-btn" id="open-schema" type="button" title="Schema Builder: objetos y relaciones de la org" data-en-title="Schema Builder: the org's objects and relationships"><i data-icon="network"></i></button>
     <button class="icon-btn" id="open-analytics" type="button" title="Reportes y dashboards" data-en-title="Reports & dashboards"><i data-icon="bar-chart"></i></button>
+    <button class="icon-btn" id="open-side" type="button"></button>
     <label class="lang-select" title="Idioma / Language">
       <i data-icon="globe"></i>
       <select id="lang-select" aria-label="Idioma / Language">
@@ -58,6 +59,9 @@
     <button class="icon-btn" id="link-target" type="button"></button>
     <button class="icon-btn" id="theme-toggle" type="button"></button>
   </header>
+
+  <!-- Solo en el panel lateral: la pestaña activa es de otra org -->
+  <div id="side-org-hint" class="side-hint hidden" role="status"></div>
 
   <main>
     <section class="hero">

@@ -1,7 +1,8 @@
 // Punto de entrada del explorador: sesión, encabezado de org, modos, idioma y navegación.
-import { getSessionForHost, listSessions, describeHost, lightningHost } from "../lib/session.js";
+import { getSessionForHost, listSessions, describeHost, lightningHost, isSalesforceHost } from "../lib/session.js";
 import { SalesforceApi } from "../lib/sfapi.js";
 import { L, lang, setLang, translateStatic } from "../lib/i18n.js";
+import { SIDE_INTENT_KEY, openSidePanel, sidePanelSupported, takeSideIntent } from "../lib/side-panel.js";
 import { $, $$, icon, esc, toast, storage, hydrateIcons, initials, replayAnimation } from "./ui.js";
 import { MetadataView } from "./metadata-view.js";
 import { DataView } from "./data-view.js";
@@ -16,20 +17,39 @@ const SYNC_ON_RETURN_MS = 10 * 1000; // al volver a la pestaña, si pasaron más
 
 const params = new URLSearchParams(location.search);
 const settings = { theme: null, linkTarget: "new", mode: "metadata" };
+// Dónde corre la página: en una pestaña o en el panel lateral del navegador (?side=1 lo fuerza).
+const place = { side: false, windowId: null, tabId: null };
 let ctx = null;
 let mode = null;
+let pendingTool = params.get("open");
 
 boot();
 
 async function boot() {
   Object.assign(settings, await storage.get("settings", {}));
+  await detectPlace();
   applyTheme();
   translateStatic();
   hydrateIcons();
   bindTopbar();
+  bindSidePanel();
 
-  const host = params.get("host") || (await storage.get("lastHost", null));
-  const session = host ? await getSessionForHost(host) : null;
+  // Org a mostrar: la pedida (popup, atajo, menú de orgs); en el panel lateral, la de la pestaña
+  // activa; si no, la última usada.
+  const intent = place.side ? await takeSideIntent(place.windowId) : null;
+  if (intent?.hash) history.replaceState(null, "", `${location.pathname}${location.search}${intent.hash}`);
+  if (intent?.open) pendingTool = intent.open;
+  const requested = intent?.host || params.get("host");
+  let session = requested ? await getSessionForHost(requested) : null;
+  let host = requested;
+  if (!requested) {
+    const tabHost = place.side ? await activeTabHost() : null;
+    if (tabHost) session = await getSessionForHost(tabHost);
+    if (!session) {
+      host = await storage.get("lastHost", null);
+      session = host ? await getSessionForHost(host) : null;
+    }
+  }
   if (!session) return showBlocker(host);
 
   storage.set("lastHost", session.host);
@@ -77,18 +97,23 @@ async function boot() {
   route();
   window.addEventListener("hashchange", route);
   document.body.classList.add("ready");
+  if (place.side) watchActiveTab();
   openToolFromUrl();
 }
 
-/** Atajos del panel de la extensión: ?open=soql|ide|schema|analytics abre esa herramienta al entrar. */
+/** Atajos del popup: ?open=soql|ide|schema|analytics (o el pedido del panel lateral) abre esa herramienta al entrar. */
 function openToolFromUrl() {
-  const tool = params.get("open");
-  if (!tool) return;
+  if (!pendingTool) return;
   try {
     history.replaceState(null, "", `${location.pathname}?host=${encodeURIComponent(ctx.session.host)}${location.hash}`); // al recargar no se vuelve a abrir
   } catch {
     /* sin limpiar la URL: no es crítico */
   }
+  openTool(pendingTool);
+  pendingTool = null;
+}
+
+function openTool(tool) {
   const open = {
     soql: () => $("#open-console").click(),
     ide: () => ctx.ide.openWorkspace(),
@@ -96,6 +121,133 @@ function openToolFromUrl() {
     analytics: () => ctx.analytics.openHub(),
   }[tool];
   open?.();
+}
+
+// ───────────────────────────────────────── Panel lateral
+async function detectPlace() {
+  let tab = null;
+  try {
+    tab = (await chrome.tabs.getCurrent()) || null; // undefined en el panel lateral (no es una pestaña)
+  } catch {
+    tab = null;
+  }
+  place.side = params.get("side") === "1" || !tab;
+  place.tabId = tab?.id ?? null;
+  try {
+    place.windowId = (await chrome.windows.getCurrent()).id;
+  } catch {
+    place.windowId = tab?.windowId ?? null;
+  }
+  if (tab) {
+    // Si la pestaña se arrastra a otra ventana, el panel lateral debe abrirse en la nueva.
+    chrome.tabs.onAttached.addListener((id, info) => {
+      if (id === tab.id) place.windowId = info.newWindowId;
+    });
+  }
+  document.body.classList.toggle("side", place.side);
+}
+
+/** Pestaña activa de la ventana de esta página (en el panel: la página que está al lado). */
+async function activeTab() {
+  try {
+    const query = place.windowId != null ? { active: true, windowId: place.windowId } : { active: true, currentWindow: true };
+    return (await chrome.tabs.query(query))[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+async function activeTabHost() {
+  const tab = await activeTab();
+  try {
+    const hostname = tab?.url ? new URL(tab.url).hostname : null;
+    return isSalesforceHost(hostname) ? hostname : null;
+  } catch {
+    return null;
+  }
+}
+
+function bindSidePanel() {
+  const b = $("#open-side");
+  if (place.side) {
+    b.innerHTML = icon("maximize");
+    b.title = L("Abrir en una pestaña", "Open in a tab");
+    b.addEventListener("click", async () => {
+      const tab = await activeTab();
+      const query = ctx ? `?host=${encodeURIComponent(ctx.session.host)}${location.hash}` : "";
+      chrome.tabs.create({ url: chrome.runtime.getURL(`app/app.html${query}`), index: tab ? tab.index + 1 : undefined, windowId: place.windowId ?? undefined });
+    });
+
+    // Pedidos que llegan con el panel ya abierto (popup, Alt+Shift+L).
+    chrome.storage.onChanged.addListener(async (changes, area) => {
+      if (area !== "local" || !changes[SIDE_INTENT_KEY]?.newValue) return;
+      const intent = await takeSideIntent(place.windowId);
+      if (intent) applySideIntent(intent);
+    });
+    return;
+  }
+  if (!sidePanelSupported()) return b.classList.add("hidden");
+  b.innerHTML = icon("panel-right");
+  b.title = L("Abrir en el panel lateral (Alt+Shift+L)", "Open in the side panel (Alt+Shift+L)");
+  b.addEventListener("click", () => {
+    // Síncrono: Chrome solo abre el panel como respuesta directa al click.
+    if (place.windowId == null) return;
+    openSidePanel({ windowId: place.windowId }, { host: ctx?.session.host || null, hash: location.hash }).catch(() =>
+      toast(L("No se pudo abrir el panel lateral.", "Couldn't open the side panel."), "error")
+    );
+  });
+}
+
+async function applySideIntent({ host, open, hash }) {
+  const session = host ? await getSessionForHost(host) : null;
+  if (session && session.orgId !== ctx?.session.orgId) return switchOrg(session.host, { open, hash });
+  if (!ctx) return;
+  if (hash && hash !== location.hash) location.hash = hash; // route() abre el tipo u objeto
+  if (open) openTool(open);
+}
+
+function switchOrg(host, { open = null, hash = "" } = {}) {
+  location.replace(`app.html?host=${encodeURIComponent(host)}${open ? `&open=${encodeURIComponent(open)}` : ""}${hash || ""}`);
+}
+
+/**
+ * En el panel lateral: si la pestaña activa pasa a ser de otra org, se ofrece cambiar
+ * (sin cambiar solo, para no perder lo que se está mirando).
+ */
+function watchActiveTab() {
+  const bar = $("#side-org-hint");
+  let offered = null;
+  let dismissed = null;
+  const check = async () => {
+    const host = await activeTabHost();
+    const session = host ? await getSessionForHost(host) : null;
+    if (!session || session.orgId === ctx.session.orgId || session.orgId === dismissed) {
+      offered = null;
+      bar.classList.add("hidden");
+      return;
+    }
+    if (offered?.orgId === session.orgId) return;
+    offered = session;
+    const info = describeHost(session.host);
+    bar.innerHTML = `${icon("repeat")}<span>${esc(L("La pestaña actual es de otra org:", "The current tab is from another org:"))} <b>${esc(info.name)}</b></span>
+      <span class="kind kind-${info.kindKey}">${esc(info.kind)}</span>
+      <button type="button" class="ghost-btn" data-act="switch">${esc(L("Cambiar", "Switch"))}</button>
+      <button type="button" class="icon-btn" data-act="dismiss" title="${esc(L("Seguir en esta org", "Stay on this org"))}">${icon("x")}</button>`;
+    bar.classList.remove("hidden");
+    replayAnimation(bar, "pop-in");
+  };
+  bar.addEventListener("click", (e) => {
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    if (act === "switch" && offered) switchOrg(offered.host, { hash: location.hash }); // mismo tipo u objeto, en la otra org
+    if (act === "dismiss") {
+      dismissed = offered?.orgId || null;
+      offered = null;
+      bar.classList.add("hidden");
+    }
+  });
+  chrome.tabs.onActivated.addListener((info) => info.windowId === place.windowId && check());
+  chrome.tabs.onUpdated.addListener((id, change, tab) => tab.active && tab.windowId === place.windowId && (change.url || change.status === "complete") && check());
+  check();
 }
 
 // ───────────────────────────────────────── Sincronización automática
@@ -226,6 +378,17 @@ function bindGlobal() {
 }
 
 async function openLink(url) {
+  if (place.side) {
+    // Desde el panel lateral, "misma pestaña" es la página de al lado, nunca el propio panel.
+    const tab = await activeTab();
+    try {
+      if (settings.linkTarget === "same" && tab) await chrome.tabs.update(tab.id, { url });
+      else await chrome.tabs.create({ url, active: true, index: tab ? tab.index + 1 : undefined, openerTabId: tab?.id, windowId: place.windowId ?? undefined });
+    } catch {
+      window.open(url, "_blank", "noopener");
+    }
+    return;
+  }
   if (settings.linkTarget === "same") {
     location.href = url;
     return;
@@ -346,13 +509,18 @@ function bindTopbar() {
     renderLinkTarget();
     toast(
       settings.linkTarget === "same"
-        ? L("Los enlaces se abrirán en esta misma pestaña", "Links will open in this same tab")
+        ? place.side
+          ? L("Los enlaces se abrirán en la pestaña actual", "Links will open in the current tab")
+          : L("Los enlaces se abrirán en esta misma pestaña", "Links will open in this same tab")
         : L("Los enlaces se abrirán en una pestaña nueva", "Links will open in a new tab"),
       "info",
       2200
     );
   });
   renderLinkTarget();
+
+  // En el panel lateral no hay lugar para "Español / English": se muestra ES / EN.
+  if (place.side) $$("#lang-select option").forEach((o) => (o.textContent = o.value.toUpperCase()));
 }
 
 function renderLinkTarget() {
@@ -360,7 +528,9 @@ function renderLinkTarget() {
   const same = settings.linkTarget === "same";
   b.innerHTML = icon(same ? "same-tab" : "external");
   b.title = same
-    ? L("Abrir enlaces en esta pestaña (click para cambiar)", "Open links in this tab (click to change)")
+    ? place.side
+      ? L("Abrir enlaces en la pestaña actual, junto al panel (click para cambiar)", "Open links in the current tab, next to the panel (click to change)")
+      : L("Abrir enlaces en esta pestaña (click para cambiar)", "Open links in this tab (click to change)")
     : L("Abrir enlaces en una pestaña nueva (click para cambiar)", "Open links in a new tab (click to change)");
 }
 
@@ -399,10 +569,15 @@ async function showBlocker(host, expired = false) {
           `There is no active session for <b>${esc(host)}</b>. Log in to Salesforce in a tab and try again.`
         )
       : esc(
-          L(
-            "Abre esta herramienta desde el ícono de la extensión estando en una pestaña de Salesforce, o elige una org con sesión activa:",
-            "Open this tool from the extension icon while on a Salesforce tab, or pick an org with an active session:"
-          )
+          place.side
+            ? L(
+                "Abre una pestaña de Salesforce y el panel mostrará esa org, o elige una org con sesión activa:",
+                "Open a Salesforce tab and the panel will show that org, or pick an org with an active session:"
+              )
+            : L(
+                "Abre esta herramienta desde el ícono de la extensión estando en una pestaña de Salesforce, o elige una org con sesión activa:",
+                "Open this tool from the extension icon while on a Salesforce tab, or pick an org with an active session:"
+              )
         );
   $("#blocker-list").innerHTML = sessions
     .map(
@@ -415,6 +590,22 @@ async function showBlocker(host, expired = false) {
     .join("");
   $("#blocker-list").classList.toggle("hidden", !sessions.length);
   $("#blocker-retry").onclick = () => location.reload();
+  if (place.side) recoverFromActiveTab(expired);
+}
+
+/** Panel lateral sin sesión: en cuanto la pestaña activa tenga una sesión de Salesforce, se muestra esa org. */
+let recovering = false;
+function recoverFromActiveTab(expired) {
+  if (recovering) return;
+  recovering = true;
+  const deadSid = expired ? ctx?.session.sid : null; // la cookie de una sesión expirada puede seguir ahí
+  const check = async () => {
+    const host = await activeTabHost();
+    const session = host ? await getSessionForHost(host) : null;
+    if (session && session.sid !== deadSid) switchOrg(session.host);
+  };
+  chrome.tabs.onActivated.addListener((info) => info.windowId === place.windowId && check());
+  chrome.tabs.onUpdated.addListener((id, change, tab) => tab.active && tab.windowId === place.windowId && change.status === "complete" && check());
 }
 
 let expiredShown = false;

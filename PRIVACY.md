@@ -44,6 +44,7 @@ You can delete all of it at any time by removing the extension or clearing its d
 - **`cookies` and host permissions on Salesforce domains** — to reuse your active Salesforce session and call your org's API.
 - **`storage`** — to keep the local preferences listed above.
 - **`activeTab`** — to detect which Salesforce org the current tab belongs to when you open the extension.
+- **`sidePanel`** — to show the explorer in the browser's side panel, next to the Salesforce page, when you choose to.
 
 ## Changes to this policy
 
@@ -94,6 +95,7 @@ OrgGadget ("la extensión") es una extensión de navegador para explorar y edita
 - **`cookies` y permisos de host sobre dominios de Salesforce**: para reutilizar tu sesión activa de Salesforce y llamar a la API de tu org.
 - **`storage`**: para guardar las preferencias locales indicadas arriba.
 - **`activeTab`**: para detectar a qué org de Salesforce pertenece la pestaña actual cuando abres la extensión.
+- **`sidePanel`**: para mostrar el explorador en el panel lateral del navegador, junto a la página de Salesforce, cuando lo eliges.
 
 ## Cambios en esta política
 

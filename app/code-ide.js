@@ -12,6 +12,7 @@ import {
   listCode,
   createCode,
   validateName,
+  isLwcMeta,
 } from "../lib/code-deploy.js";
 import { getType, resolveEntityIds } from "../lib/metadata-types.js";
 import { L, locale } from "../lib/i18n.js";
@@ -362,6 +363,15 @@ export class CodeIde {
     return CODE_TYPES[this.typeKey]?.kind === "apex";
   }
 
+  get isLwc() {
+    return CODE_TYPES[this.typeKey]?.kind === "lwc";
+  }
+
+  /** Apex compila con checkOnly; LWC valida con un deploy checkOnly de la Metadata API. */
+  get canValidate() {
+    return this.isApex || this.isLwc;
+  }
+
   /** Salesforce no permite guardar Apex/Visualforce directamente en producción. */
   get blockedInProd() {
     return this.isApex && this.ctx.orgKindKey === "prod";
@@ -518,9 +528,11 @@ export class CodeIde {
         <button class="icon-btn" data-act="reload" title="${esc(L("Recargar desde la org", "Reload from the org"))}">${icon("refresh")}</button>
         ${href ? `<a class="icon-btn" data-sf href="${esc(href)}" title="${esc(L("Abrir en Salesforce", "Open in Salesforce"))}">${icon("external")}</a>` : ""}
         ${
-          this.isApex
+          this.canValidate
             ? `<button class="ghost-btn" data-act="validate" ${this.readOnly || saving || !this.files.length ? "disabled" : ""} title="${esc(
-                L("Compila en la org sin guardar", "Compiles in the org without saving")
+                this.isLwc
+                  ? L("Valida el componente completo (incluido el .js-meta.xml) en la org sin guardar", "Validates the whole component (including .js-meta.xml) in the org without saving")
+                  : L("Compila en la org sin guardar", "Compiles in the org without saving")
               )}">${icon("shield-check")}<span>${esc(L("Validar", "Validate"))}</span></button>`
             : ""
         }
@@ -623,6 +635,9 @@ export class CodeIde {
       <span><i class="lang-dot" style="--c:${LANG_COLOR[f.lang]}"></i>${esc(LANG_LABEL[f.lang] || f.lang)}</span>
       <span>${f.state.doc.lines.toLocaleString(locale)} ${esc(L("líneas", "lines"))}</span>
       ${this.readOnly ? `<span class="ro">${icon("lock")}${esc(L("Solo lectura", "Read only"))}</span>` : ""}
+      ${this.isLwc && isLwcMeta(f.name) && !this.readOnly ? `<span title="${esc(
+        L("Este archivo se guarda desplegando el bundle completo con la Metadata API", "This file is saved by deploying the whole bundle with the Metadata API")
+      )}">${icon("package")}${esc(L("Se guarda con deploy", "Saved via deploy"))}</span>` : ""}
       ${dirty ? `<span class="dirty">${esc(L(`${dirty} archivo(s) modificado(s)`, `${dirty} modified file(s)`))}</span>` : ""}
       <span class="spacer"></span>
       <span class="keys"><kbd>Ctrl</kbd>+<kbd>S</kbd> ${esc(L("guardar", "save"))} · <kbd>Ctrl</kbd>+<kbd>F</kbd> ${esc(L("buscar", "find"))} · <kbd>Ctrl</kbd>+<kbd>Space</kbd> ${esc(
@@ -842,7 +857,14 @@ export class CodeIde {
     if (this.saving || this.readOnly || !this.editor || !this.files.length) return;
     if (!checkOnly && this.blockedInProd) return toast(L("En producción no se puede guardar Apex directamente.", "Apex can't be saved directly in production."), "error");
     this.files[this.current].state = this.editor.getState();
-    const changed = (checkOnly && this.isApex ? this.files : this.dirtyFiles).map((f) => ({ id: f.id, name: f.name, source: f.state.doc.toString() }));
+    const changed = (checkOnly && this.canValidate ? this.files : this.dirtyFiles).map((f) => ({ id: f.id, name: f.name, source: f.state.doc.toString() }));
+    const bundle = this.isLwc
+      ? {
+          id: this.row.id,
+          name: this.code?.bundleName || this.row.name,
+          files: this.files.map((f) => ({ name: f.name, path: f.path, source: f.state.doc.toString() })),
+        }
+      : undefined;
     if (!changed.length) return toast(L("No hay cambios para guardar", "There are no changes to save"), "info", 1800);
 
     if (!checkOnly) {
@@ -871,6 +893,7 @@ export class CodeIde {
     try {
       const res = await saveCode(this.ctx.api, this.typeKey, changed, {
         checkOnly,
+        bundle,
         onProgress: (step) => {
           this.saving = `${checkOnly ? L("Compilando", "Compiling") : L("Guardando", "Saving")}… ${step === "Queued" ? L("(en cola)", "(queued)") : ""}`;
           this.renderHead();
@@ -880,7 +903,10 @@ export class CodeIde {
       this.errors = res.errors;
       if (res.ok) {
         if (!checkOnly) {
-          for (const f of this.files) f.original = f.state.doc.toString();
+          for (const f of this.files) {
+            f.original = f.state.doc.toString();
+            if (res.ids?.[f.name]) f.id = res.ids[f.name];
+          }
           try {
             this.stamp = await currentStamp(this.ctx.api, this.typeKey, this.row.id);
           } catch {

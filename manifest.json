@@ -2,12 +2,13 @@
   "manifest_version": 3,
   "name": "OrgGadget – Toolkit for Salesforce",
   "short_name": "OrgGadget",
-  "version": "0.5.0",
+  "version": "0.5.2",
   "description": "Explore and edit your Salesforce org's data and metadata, fast and with your own permissions. Not affiliated with Salesforce, Inc.",
   "permissions": [
     "cookies",
     "storage",
-    "activeTab"
+    "activeTab",
+    "sidePanel"
   ],
   "host_permissions": [
     "https://*.salesforce.com/*",
@@ -36,6 +37,9 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "side_panel": {
+    "default_path": "app/app.html"
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -46,7 +50,13 @@
         "default": "Alt+Shift+O"
       },
       "description": "Open OrgGadget for the org in the current tab"
+    },
+    "open-side-panel": {
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      },
+      "description": "Open OrgGadget in the side panel"
     }
   },
-  "minimum_chrome_version": "114"
+  "minimum_chrome_version": "116"
 }
