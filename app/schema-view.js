@@ -15,6 +15,17 @@ const DESCRIBE_TIMEOUT = 20000; // tope por lectura de objeto y por lote
 const NARROW_QUERY = "(max-width: 760px)"; // en sintonía con el @media del panel en app.css
 const BUSY_TIMEOUT = 20000; // el indicador de progreso se oculta si nada lo actualiza en este tiempo
 const AUDIT_FIELDS = new Set(["CreatedById", "LastModifiedById"]);
+// Encontrar relación: objetos que conectan con casi todo. Solo se usan como paso intermedio si se pide.
+const HUBS = new Set(["User", "Group", "RecordType", "Organization", "BusinessHours", "Profile", "UserRole", "Name"]);
+const GENERIC = new Set([
+  "Task", "Event", "EmailMessage", "ContentDocumentLink", "ContentVersion", "AttachedContentDocument", "CombinedAttachment", "Attachment", "Note",
+  "NoteAndAttachment", "ProcessInstance", "ProcessInstanceHistory", "TopicAssignment", "FlowRecordRelation", "FeedItem", "FeedComment",
+  "EntitySubscription", "RecordAction", "CollaborationGroupRecord", "DuplicateRecordItem", "ActivityHistory", "OpenActivity",
+  "LookedUpFromActivity", "ApprovalSubmission", "ApprovalWorkItem", "FlowOrchestrationWorkItem", "PendingServiceRouting", "AgentWork",
+  "ContactRequest", "RecordActionHistory", "EventRelation", "TaskRelation", "Activity", "ActivityRelation", "EventWhoRelation", "TaskWhoRelation",
+]); // prettier-ignore
+const FIND_MAX_DESCRIBES = 220; // tope de objetos leídos por búsqueda
+const FIND_MAX_PATHS = 12;
 const SKIP_CHILD = /(Share|History|Feed|ChangeEvent|Tag|__hd|__b)$/;
 
 const PRESETS = {
@@ -219,6 +230,7 @@ export class SchemaBuilder {
           </div>
           <div class="sch-empty hidden" data-empty></div>
           <div class="sch-busy hidden" data-busy></div>
+          <div class="sch-find hidden" data-find></div>
           <div class="sch-zoom">
             <button type="button" data-z="out" title="${esc(L("Alejar", "Zoom out"))}">${icon("minus")}</button>
             <button type="button" data-z="reset" class="sch-zoom-pct" data-zpct title="${esc(L("Zoom al 100%", "Zoom to 100%"))}">100%</button>
@@ -246,6 +258,7 @@ export class SchemaBuilder {
       nodes: q("[data-nodes]"),
       empty: q("[data-empty]"),
       busy: q("[data-busy]"),
+      find: q("[data-find]"),
       zpct: q("[data-zpct]"),
       panel: q("[data-panel]"),
     };
@@ -272,6 +285,7 @@ export class SchemaBuilder {
         if (this.panelObj && !this.form) this.renderPanelList();
       }
       if (act === "layout") this.autoLayout();
+      if (act === "find") this.toggleFind();
       if (act === "reset") this.loadScene(this.scene, this.focus, { fresh: true });
       if (act === "clear" && confirm(L("¿Quitar todos los objetos del lienzo?", "Remove every object from the canvas?"))) {
         this.clearNodes();
@@ -419,7 +433,8 @@ export class SchemaBuilder {
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
       if (e.key === "Escape") {
         e.preventDefault();
-        if (this.form) {
+        if (this.findOpen) this.toggleFind(false);
+        else if (this.form) {
           this.form = null;
           this.renderPanel();
         } else if (this.panelObj) this.select(null);
@@ -1041,6 +1056,237 @@ export class SchemaBuilder {
     requestAnimationFrame(step);
   }
 
+  // ───────────────────────────────────────── Encontrar relación entre dos objetos
+  toggleFind(open = !this.findOpen) {
+    this.findOpen = open;
+    this.el.find.classList.toggle("hidden", !open);
+    this.renderHead();
+    if (!open) return;
+    if (!this.el.find.firstChild || !this.findReady) {
+      this.findReady = !!this.objects;
+      this.renderFind();
+    }
+    const from = this.el.find.querySelector('[name="from"]');
+    if (!from.value && this.selected) from.value = this.selected;
+    (from.value ? this.el.find.querySelector('[name="to"]') : from).focus();
+  }
+
+  renderFind() {
+    const list = [...(this.objects?.values() || [])]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((o) => `<option value="${esc(o.name)}">${esc(o.label)}</option>`)
+      .join("");
+    this.el.find.innerHTML = `<form class="sch-find-card" novalidate>
+      <div class="sch-find-head">${icon("route")}<b>${esc(L("Encontrar relación", "Find relationship"))}</b>
+        <button type="button" class="icon-btn" data-f="close" title="${esc(L("Cerrar", "Close"))}">${icon("x")}</button></div>
+      <p class="sch-find-sub">${esc(
+        L("Busca los caminos más cortos de lookups y master-detail entre dos objetos.", "Finds the shortest lookup and master-detail paths between two objects.")
+      )}</p>
+      <div class="sch-find-row">
+        <input name="from" list="sch-find-objects" placeholder="${esc(L("Desde (ej. Case)", "From (e.g. Case)"))}" spellcheck="false" autocomplete="off">
+        <button type="button" class="icon-btn" data-f="swap" title="${esc(L("Intercambiar", "Swap"))}">${icon("repeat")}</button>
+        <input name="to" list="sch-find-objects" placeholder="${esc(L("Hasta (ej. Opportunity)", "To (e.g. Opportunity)"))}" spellcheck="false" autocomplete="off">
+      </div>
+      <datalist id="sch-find-objects">${list}</datalist>
+      <div class="sch-find-row opts">
+        <label class="field"><span>${esc(L("Saltos máx.", "Max hops"))}</span><select name="hops">${[2, 3, 4, 5]
+          .map((n) => `<option value="${n}" ${n === 3 ? "selected" : ""}>${n}</option>`)
+          .join("")}</select></label>
+        <label class="ide-check plain" title="${esc([...HUBS, "Task", "Event", "ContentDocumentLink", "…"].join(", "))}"><input type="checkbox" name="hubs"><span>${esc(
+          L("Pasar por User, Task, archivos…", "Go through User, Task, files…")
+        )}</span></label>
+        <button type="submit" class="primary-btn sm">${icon("search")}<span>${esc(L("Buscar", "Search"))}</span></button>
+      </div>
+      <div class="sch-find-res" data-fres></div>
+    </form>`;
+    const form = this.el.find.querySelector("form");
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      this.runFind(form);
+    });
+    form.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-f]");
+      if (!b) return;
+      const act = b.dataset.f;
+      if (act === "close") this.toggleFind(false);
+      if (act === "swap") {
+        const [a, c] = [form.from.value, form.to.value];
+        form.from.value = c;
+        form.to.value = a;
+      }
+      if (act === "add") this.addPath(this.foundPaths[Number(b.dataset.i)]);
+      if (act === "add-all") this.addPath([...new Set(this.foundPaths.flat())]);
+    });
+    // Que el lienzo no se arrastre ni haga zoom al usar el formulario.
+    ["pointerdown", "wheel"].forEach((t) => this.el.find.addEventListener(t, (e) => e.stopPropagation()));
+  }
+
+  /** Nombre de API a partir de lo escrito (nombre o etiqueta, sin distinguir mayúsculas). */
+  resolveObject(text) {
+    const t = text.trim().toLowerCase();
+    if (!t || !this.objects) return null;
+    for (const o of this.objects.values()) if (o.name.toLowerCase() === t) return o.name;
+    for (const o of this.objects.values()) if (o.label.toLowerCase() === t) return o.name;
+    return null;
+  }
+
+  /** Vecinos de un objeto ya leído: padres (sus lookups) e hijos (lookups que apuntan a él). */
+  neighborsOf(name, allowHubs, keep = new Set()) {
+    const d = this.describes.get(name);
+    if (!d?.fields) return [];
+    const ok = (o) => o !== name && this.objects.has(o) && (keep.has(o) || ((allowHubs || (!HUBS.has(o) && !GENERIC.has(o))) && !SKIP_CHILD.test(o)));
+    const out = new Set();
+    for (const f of d.fields) if (isRef(f) && !AUDIT_FIELDS.has(f.name) && f.referenceTo.length <= MAX_POLY) f.referenceTo.forEach((t) => ok(t) && out.add(t));
+    for (const c of d.childRelationships || []) if (!c.deprecatedAndHidden && !AUDIT_FIELDS.has(c.field) && ok(c.childSObject)) out.add(c.childSObject);
+    return [...out];
+  }
+
+  /**
+   * BFS bidireccional sobre el grafo de relaciones, leyendo describes a medida que avanza.
+   * Devuelve todos los caminos más cortos (hasta FIND_MAX_PATHS) como listas de objetos.
+   */
+  async findPaths(a, b, maxHops, allowHubs) {
+    if (a === b) return [[a]];
+    const mk = (root) => ({ dist: new Map([[root, 0]]), prev: new Map([[root, []]]), frontier: [root], depth: 0 });
+    const A = mk(a);
+    const B = mk(b);
+    let read = 0;
+    let hops = 0;
+    while (hops < maxHops && A.frontier.length && B.frontier.length) {
+      const side = A.frontier.length <= B.frontier.length ? A : B;
+      const other = side === A ? B : A;
+      if (read + side.frontier.length > FIND_MAX_DESCRIBES) throw Object.assign(new Error("limit"), { limit: true });
+      await this.loadDescribes(side.frontier);
+      read += side.frontier.length;
+      const next = [];
+      for (const n of side.frontier) {
+        for (const m of this.neighborsOf(n, allowHubs, new Set([a, b]))) {
+          if (!side.dist.has(m)) {
+            side.dist.set(m, side.depth + 1);
+            side.prev.set(m, [n]);
+            next.push(m);
+          } else if (side.dist.get(m) === side.depth + 1) side.prev.get(m).push(n);
+        }
+      }
+      side.frontier = next;
+      side.depth++;
+      hops++;
+      const meet = next.filter((m) => other.dist.has(m));
+      if (meet.length) {
+        const best = Math.min(...meet.map((m) => A.dist.get(m) + B.dist.get(m)));
+        const paths = [];
+        const walk = (s, node) => (node === (s === A ? a : b) ? [[node]] : s.prev.get(node).flatMap((p) => walk(s, p).map((path) => [...path, node])).slice(0, 40));
+        for (const m of meet.filter((x) => A.dist.get(x) + B.dist.get(x) === best)) {
+          for (const left of walk(A, m)) for (const right of walk(B, m)) paths.push([...left, ...right.reverse().slice(1)]);
+          if (paths.length > 200) break;
+        }
+        const seen = new Set();
+        return paths.filter((p) => !seen.has(p.join(">")) && seen.add(p.join(">"))).slice(0, FIND_MAX_PATHS);
+      }
+    }
+    return [];
+  }
+
+  /** Campo que une dos objetos vecinos, para mostrarlo en el camino. */
+  edgeLabel(x, y) {
+    const dx = this.describes.get(x);
+    const f = dx?.fields?.find((f) => isRef(f) && f.referenceTo.includes(y) && !AUDIT_FIELDS.has(f.name));
+    if (f) return { field: f.name, dir: "up", md: isMD(f) };
+    const c = dx?.childRelationships?.find((c) => c.childSObject === y && !AUDIT_FIELDS.has(c.field));
+    return c ? { field: c.field, dir: "down", md: !!c.cascadeDelete } : { field: "", dir: "up", md: false };
+  }
+
+  async runFind(form) {
+    const box = form.querySelector("[data-fres]");
+    const a = this.resolveObject(form.from.value);
+    const b = this.resolveObject(form.to.value);
+    if (!a || !b) {
+      box.innerHTML = `<div class="sch-find-msg err">${esc(L("Elige dos objetos de la lista.", "Pick two objects from the list."))}</div>`;
+      return (a ? form.to : form.from).focus();
+    }
+    form.from.value = a;
+    form.to.value = b;
+    const btn = form.querySelector('[type="submit"]');
+    btn.disabled = true;
+    box.innerHTML = `<div class="sch-find-msg"><span class="spinner"></span>${esc(L("Buscando caminos…", "Searching for paths…"))}</div>`;
+    try {
+      this.foundPaths = await this.findPaths(a, b, Number(form.hops.value), form.hubs.checked);
+    } catch (e) {
+      this.foundPaths = [];
+      if (e.status === 401) return;
+      box.innerHTML = `<div class="sch-find-msg err">${esc(
+        e.limit
+          ? L("La búsqueda se volvió demasiado grande. Baja los saltos o desmarca «Pasar por User…».", "The search grew too large. Lower the hops or untick “Go through User…”.")
+          : friendlyError(e)
+      )}</div>`;
+      return;
+    } finally {
+      btn.disabled = false;
+    }
+    const paths = this.foundPaths;
+    if (!paths.length) {
+      box.innerHTML = `<div class="sch-find-msg">${esc(
+        L(`No hay un camino de hasta ${form.hops.value} saltos entre ${a} y ${b}.`, `There's no path of up to ${form.hops.value} hops between ${a} and ${b}.`)
+      )}</div>`;
+      return;
+    }
+    const between = new Set(paths.flatMap((p) => p.slice(1, -1)));
+    box.innerHTML = `<div class="sch-find-sum"><span>${esc(
+      L(
+        `${paths.length} ${paths.length === 1 ? "camino" : "caminos"} de ${paths[0].length - 1} ${paths[0].length === 2 ? "salto" : "saltos"}`,
+        `${paths.length} ${paths.length === 1 ? "path" : "paths"} of ${paths[0].length - 1} ${paths[0].length === 2 ? "hop" : "hops"}`
+      )
+    )}</span>${
+      paths.length > 1 ? `<button type="button" class="ghost-btn sm" data-f="add-all">${icon("plus")}<span>${esc(L(`Agregar todos (${between.size + 2})`, `Add all (${between.size + 2})`))}</span></button>` : ""
+    }</div>${paths
+      .map(
+        (p, i) => `<div class="sch-path">
+          <div class="sch-path-steps">${p
+            .map((o, j) => {
+              const step = `<span class="sch-path-obj ${this.nodes.has(o) ? "on" : ""}" title="${esc(this.meta(o).label)}">${esc(o)}</span>`;
+              if (!j) return step;
+              const e = this.edgeLabel(p[j - 1], o);
+              return `<span class="sch-path-edge ${e.md ? "md" : ""}" title="${esc(e.dir === "up" ? `${p[j - 1]}.${e.field} → ${o}` : `${o}.${e.field} → ${p[j - 1]}`)}">${
+                e.dir === "up" ? "" : "←"
+              }${esc(e.field)}${e.dir === "up" ? "→" : ""}</span>${step}`;
+            })
+            .join("")}</div>
+          <button type="button" class="ghost-btn sm" data-f="add" data-i="${i}">${icon("plus")}<span>${esc(L("Agregar", "Add"))}</span></button>
+        </div>`
+      )
+      .join("")}`;
+  }
+
+  /** Agrega los objetos de un camino: los que faltan van en línea entre los extremos (o al centro de la vista). */
+  async addPath(objs) {
+    if (!objs?.length) return;
+    const add = objs.filter((o) => this.objects.has(o) && !this.nodes.has(o));
+    if (add.length) {
+      const first = this.nodes.get(objs[0]);
+      const last = this.nodes.get(objs[objs.length - 1]);
+      const c = this.viewCenter();
+      const from = first ? { x: first.x, y: first.y } : last ? { x: last.x - (objs.length - 1) * 300, y: last.y } : { x: c.x - ((objs.length - 1) * 300) / 2, y: c.y };
+      const to = last && first ? { x: last.x, y: last.y } : { x: from.x + (objs.length - 1) * 300, y: from.y };
+      objs.forEach((o, i) => {
+        if (this.nodes.has(o)) return;
+        const t = objs.length > 1 ? i / (objs.length - 1) : 0;
+        const n = this.addNodeEl(o, from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t + (i % 2 ? 60 : 0));
+        n.el.classList.add("new");
+      });
+      this.renderSide();
+      this.renderEmpty();
+      await this.loadDescribes(add);
+      this.refreshBodies();
+      resolveOverlaps([...this.nodes.values()], new Set(add));
+      this.nodes.forEach((n) => this.placeNode(n));
+      this.afterNodesChanged();
+      this.fit(true);
+    }
+    toast(add.length ? L(`Se agregaron ${add.length} objetos`, `Added ${add.length} objects`) : L("Ya están todos en el lienzo", "They're all on the canvas already"), add.length ? "success" : "info", 2200);
+    const form = this.el.find.querySelector("form");
+    form?.querySelectorAll(".sch-path-obj").forEach((el) => el.classList.toggle("on", this.nodes.has(el.textContent)));
+  }
+
   // ───────────────────────────────────────── Encabezado, lista lateral y estados
   renderHead() {
     const n = this.nodes.size;
@@ -1059,6 +1305,9 @@ export class SchemaBuilder {
         <button class="ghost-btn ${this.prefs.labels ? "on" : ""}" data-h="labels" title="${esc(L("Nombre del campo sobre cada relación", "Field name on each relationship"))}">${icon("tag")}<span>${esc(
           L("Etiquetas", "Labels")
         )}</span></button>
+        <button class="ghost-btn ${this.findOpen ? "on" : ""}" data-h="find" title="${esc(
+          L("Buscar cómo se conectan dos objetos y agregar los que hay entre medio", "Find how two objects connect and add the ones in between")
+        )}">${icon("route")}<span>${esc(L("Encontrar relación", "Find relationship"))}</span></button>
         <button class="ghost-btn" data-h="layout" ${n < 2 ? "disabled" : ""}>${icon("wand")}<span>${esc(L("Auto-organizar", "Auto-arrange"))}</span></button>
         ${
           rel
