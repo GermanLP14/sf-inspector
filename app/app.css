@@ -1296,6 +1296,19 @@ div.f-editor { display: flex; flex-wrap: wrap; gap: 2px 10px; max-height: 200px;
 .sch-rel-arrow .ico { width: 13px; height: 13px; }
 .sch-rel-kind { margin-left: auto; font-size: 11px; color: var(--text-3); }
 .sch-rel.md .sch-rel-kind { color: var(--sch-md); font-weight: 650; }
+.sch-rsec { gap: 8px; }
+.sch-rsec > b { margin-right: auto; }
+.sch-addall {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border: 0; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+  font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; transition: filter .12s;
+}
+.sch-addall:hover { filter: brightness(1.15); }
+.sch-addall .ico { width: 12px; height: 12px; }
+.sch-rfilter { padding: 2px 16px 4px; }
+.sch-robj:disabled { opacity: .45; cursor: default; }
+.sch-robj:disabled:hover { background: none; }
+.sch-obj-tag.md { color: var(--sch-md); background: color-mix(in srgb, var(--sch-md) 14%, transparent); }
+.sch-p-back { display: none; }
 .sch-form { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 13px; padding: 14px 16px 0; }
 .sch-form-head { display: flex; align-items: center; gap: 10px; }
 .sch-form-head .icon-btn { width: 32px; height: 32px; }
@@ -1317,6 +1330,32 @@ div.f-editor { display: flex; flex-wrap: wrap; gap: 2px 10px; max-height: 200px;
 .sch-fls .ide-check:has(input:disabled) { opacity: .55; cursor: not-allowed; }
 .sch-form-foot { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 10px; margin-top: auto; padding: 12px 0 16px; background: var(--surface-solid); border-top: 1px solid var(--border); }
 .sch-form-btns { display: flex; justify-content: flex-end; gap: 8px; }
+/* Ventana angosta (panel lateral del navegador): el detalle ocupa el mismo lugar que la lista de objetos,
+   en vez de abrir un segundo panel a la derecha. Mantener en sintonía con NARROW_QUERY de schema-view.js. */
+@media (max-width: 760px) {
+  .sch-panel {
+    left: 0; right: auto; z-index: 6; width: min(300px, 100%); border-left: 0; border-right: 1px solid var(--border);
+    transform: translateX(-105%);
+  }
+  .sch-main.panel-open .sch-legend { right: 14px; }
+  .sch-main.panel-open .sch-zoom { left: calc(min(300px, 100%) + 14px); }
+  .sch-zoom { transition: left .35s var(--ease); }
+  .sch-legend { display: none; }
+  .sch-p-back { display: grid; }
+  .sch-p-close { display: none; }
+  .sch-p-head { gap: 8px; padding: 12px 10px 8px; }
+  .sch-p-head .sch-node-ico { width: 30px; height: 30px; border-radius: 10px; }
+  .sch-p-head .dh-title h3 { font-size: 14px; }
+  .sch-p-actions { padding: 0 10px 10px; }
+  .sch-p-actions .ghost-btn { width: 32px; padding: 0; justify-content: center; }
+  .sch-p-actions .ghost-btn span { display: none; }
+  .sch-tabs { padding: 8px 10px 0; }
+  .sch-p-tools { padding: 8px 10px 6px; }
+  .sch-rfilter { padding: 2px 10px 4px; }
+  .sch-p-list { padding: 4px 4px 14px; }
+  .sch-f { flex-direction: column; gap: 4px; }
+  .sch-f-side { max-width: 100%; flex-direction: row; align-items: center; }
+}
 @media (max-width: 900px) {
   .sch-side { position: absolute; top: 0; bottom: 0; left: 0; box-shadow: var(--shadow-lg); }
   .sch-legend-hint { display: none; }
