@@ -148,6 +148,21 @@ async function detectPlace() {
     });
   }
   document.body.classList.toggle("side", place.side);
+  if (place.side) buildSideFooter();
+}
+
+/**
+ * En el panel lateral, la configuración (org, idioma, destino de los enlaces, tema, abrir en pestaña)
+ * va en un pie fijo; arriba quedan solo las herramientas de trabajo.
+ */
+function buildSideFooter() {
+  const foot = document.createElement("footer");
+  foot.className = "side-foot";
+  const tools = document.createElement("div");
+  tools.className = "side-foot-tools";
+  tools.append($("#open-side"), $(".topbar .lang-select"), $("#link-target"), $("#theme-toggle"));
+  foot.append($("#org-switcher"), tools);
+  document.body.append(foot);
 }
 
 /** Pestaña activa de la ventana de esta página (en el panel: la página que está al lado). */
