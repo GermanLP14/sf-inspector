@@ -11,6 +11,9 @@ const NODE_W = 240;
 const NODE_FIELDS = 8; // campos de relación visibles en cada tarjeta
 const MAX_CHILDREN = 24; // hijos que se agregan al abrir las relaciones de un objeto
 const MAX_POLY = 5; // lookups polimórficos con más destinos que esto no se expanden solos
+const DESCRIBE_TIMEOUT = 20000; // tope por lectura de objeto y por lote
+const NARROW_QUERY = "(max-width: 760px)"; // en sintonía con el @media del panel en app.css
+const BUSY_TIMEOUT = 20000; // el indicador de progreso se oculta si nada lo actualiza en este tiempo
 const AUDIT_FIELDS = new Set(["CreatedById", "LastModifiedById"]);
 const SKIP_CHILD = /(Share|History|Feed|ChangeEvent|Tag|__hd|__b)$/;
 
@@ -162,7 +165,8 @@ export class SchemaBuilder {
     this.token = 0;
     this.prefs = { audit: false, labels: true, side: true };
     this.sideFilter = "all";
-    this.panelTab = "fields";
+    this.panelTab = "rels";
+    this.relFilter = "all";
     this.panelQ = "";
     this.save = debounce(() => this.saveScene(), 400);
     this.build();
@@ -175,6 +179,16 @@ export class SchemaBuilder {
 
   get isOpen() {
     return this.root.classList.contains("open");
+  }
+
+  /** Ventana angosta (p. ej. el panel lateral del navegador): el panel de detalle ocupa el lugar de la lista. */
+  get narrow() {
+    return matchMedia(NARROW_QUERY).matches;
+  }
+
+  /** Borde izquierdo de la zona visible del lienzo (el panel de detalle la tapa a la izquierda en modo angosto). */
+  get availLeft() {
+    return this.panelObj && this.narrow ? this.el.panel.offsetWidth : 0;
   }
 
   get availWidth() {
@@ -361,7 +375,7 @@ export class SchemaBuilder {
     );
     this.root.querySelector(".sch-zoom").addEventListener("click", (e) => {
       const z = e.target.closest("[data-z]")?.dataset.z;
-      const cx = this.availWidth / 2;
+      const cx = this.availLeft + this.availWidth / 2;
       const cy = canvas.clientHeight / 2;
       if (z === "in") this.zoomAt(cx, cy, 1.25, true);
       if (z === "out") this.zoomAt(cx, cy, 0.8, true);
@@ -615,7 +629,7 @@ export class SchemaBuilder {
     const d = this.describes.get(name);
     const body = n.el.querySelector(".sch-node-body");
     if (!d) body.innerHTML = '<div class="sch-node-loading"><span class="spinner"></span></div>';
-    else if (d.error) body.innerHTML = `<div class="sch-node-msg">${icon("lock")}<span>${esc(friendlyError(d.error))}</span></div>`;
+    else if (d.error) body.innerHTML = `<div class="sch-node-msg">${icon(d.error.timeout ? "clock" : "lock")}<span>${esc(friendlyError(d.error))}</span></div>`;
     else {
       const refs = d.fields.filter((f) => isRef(f) && (this.prefs.audit || !AUDIT_FIELDS.has(f.name)));
       refs.sort((a, b) => this.linked(b) - this.linked(a) || a.name.localeCompare(b.name));
@@ -638,33 +652,94 @@ export class SchemaBuilder {
     for (const name of this.nodes.keys()) this.renderNodeBody(name);
   }
 
+  /**
+   * Lee el describe de varios objetos (6 en paralelo). Cada lectura y el lote completo tienen un tope
+   * de DESCRIBE_TIMEOUT: lo que no llegó a tiempo queda marcado como «sin respuesta» y, si la
+   * respuesta llega después, la tarjeta se completa sola. El indicador de progreso siempre se oculta.
+   */
   async loadDescribes(names, token = this.token) {
     const queue = [...new Set(names)].filter((n) => !this.describes.has(n));
     const total = queue.length;
+    if (!total) return;
     let done = 0;
+    let expired = false;
+    const showProgress = total > 3;
+    const progress = () => this.busy(L(`Leyendo objetos… ${done}/${total}`, `Reading objects… ${done}/${total}`));
+    if (showProgress) progress();
+    const timedOut = () => {
+      const e = new Error(L("Salesforce no respondió a tiempo. Vuelve a intentarlo más tarde.", "Salesforce didn't respond in time. Try again later."));
+      e.timeout = true;
+      return e;
+    };
+    const late = (name, p) =>
+      p.then(
+        (d) => {
+          if (!this.describes.get(name)?.error?.timeout) return;
+          this.describes.set(name, d);
+          this.renderNodeBody(name);
+          this.renderEdges();
+          if (this.panelObj === name && !this.form) this.renderPanel();
+        },
+        () => {}
+      );
     const work = async () => {
-      while (queue.length) {
+      while (queue.length && !expired) {
         const name = queue.shift();
+        const p = this.ctx.api.describe(name);
+        let timer;
         try {
-          this.describes.set(name, await this.ctx.api.describe(name));
+          const d = await Promise.race([p, new Promise((_, rej) => (timer = setTimeout(() => rej(timedOut()), DESCRIBE_TIMEOUT)))]);
+          this.describes.set(name, d);
+          if (expired && token === this.token) {
+            // Llegó después del corte: se completa lo que estaba esperando.
+            this.renderEdges();
+            if (this.panelObj === name && !this.form) this.renderPanel();
+          }
         } catch (e) {
           if (e.status === 401) {
             this.ctx.sessionExpired();
             throw e;
           }
           this.describes.set(name, { error: e });
+          if (e.timeout) late(name, p);
+        } finally {
+          clearTimeout(timer);
         }
         done++;
         if (token !== this.token) continue;
         this.renderNodeBody(name);
-        if (total > 3) this.busy(L(`Leyendo objetos… ${done}/${total}`, `Reading objects… ${done}/${total}`));
+        if (showProgress && !expired) progress();
       }
     };
-    await Promise.all(Array.from({ length: Math.min(6, total) }, work));
+    let deadline;
+    try {
+      await Promise.race([
+        Promise.all(Array.from({ length: Math.min(6, total) }, work)).catch((e) => {
+          if (!expired) throw e;
+        }),
+        new Promise((resolve) => (deadline = setTimeout(resolve, DESCRIBE_TIMEOUT))),
+      ]);
+    } finally {
+      clearTimeout(deadline);
+      // Corte: lo que quedó en cola o en vuelo se marca como sin respuesta y se deja el lienzo como está.
+      const pending = [...new Set(names)].filter((n) => !this.describes.has(n));
+      if (pending.length) {
+        expired = true;
+        queue.length = 0;
+        pending.forEach((n) => {
+          this.describes.set(n, { error: timedOut() });
+          late(n, this.ctx.api.describe(n));
+          if (token === this.token) this.renderNodeBody(n);
+        });
+        if (token === this.token)
+          toast(L(`${pending.length} objetos no respondieron a tiempo`, `${pending.length} objects didn't respond in time`), "info", 3200);
+      }
+      if (showProgress && token === this.token) this.busy(null);
+    }
   }
 
   viewCenter() {
-    return { x: (this.availWidth / 2 - this.view.x) / this.view.k, y: (this.el.canvas.clientHeight / 2 - this.view.y) / this.view.k };
+    return { x: (this.availLeft + this.availWidth / 2 - this.view.x) / this.view.k, y: (this.el.canvas.clientHeight / 2 - this.view.y) / this.view.k };
   }
 
   /** Primer hueco libre cerca de un punto (en espiral). */
@@ -713,26 +788,13 @@ export class SchemaBuilder {
   async expand(name) {
     await this.loadDescribes([name]);
     const { parents, children, extra } = this.relatedOf(name, 12);
-    const add = [...parents, ...children].filter((o) => !this.nodes.has(o));
-    if (!add.length) return toast(L("Sus objetos relacionados ya están en el lienzo", "Its related objects are already on the canvas"), "info", 2200);
-    const c = this.nodes.get(name);
-    const place = (list, y) =>
-      list.forEach((o, i) => {
-        const n = this.addNodeEl(o, c.x + c.w / 2 - (Math.min(list.length, 5) * 290) / 2 + (i % 5) * 290, y + Math.floor(i / 5) * 230 * Math.sign(y - c.y || 1));
-        n.el.classList.add("new");
-      });
-    place(parents.filter((o) => !this.nodes.has(o)), c.y - 300);
-    place(children.filter((o) => !this.nodes.has(o)), c.y + c.h + 120);
-    await this.loadDescribes(add);
-    this.refreshBodies();
-    resolveOverlaps([...this.nodes.values()], new Set(add));
-    this.nodes.forEach((n) => this.placeNode(n));
-    this.afterNodesChanged();
-    this.fit(true);
+    const n = await this.addAround(name, parents, children);
+    if (!n) return toast(L("Sus objetos relacionados ya están en el lienzo", "Its related objects are already on the canvas"), "info", 2200);
+    if (this.panelObj === name && !this.form) this.renderPanelList();
     toast(
       extra
-        ? L(`Se agregaron ${add.length} objetos. Hay ${extra} hijos más en la pestaña Relaciones.`, `Added ${add.length} objects. There are ${extra} more children in the Relationships tab.`)
-        : L(`Se agregaron ${add.length} objetos`, `Added ${add.length} objects`),
+        ? L(`Se agregaron ${n} objetos. Hay ${extra} hijos más en la pestaña Relacionados.`, `Added ${n} objects. There are ${extra} more children in the Related tab.`)
+        : L(`Se agregaron ${n} objetos`, `Added ${n} objects`),
       "success",
       2600
     );
@@ -871,7 +933,7 @@ export class SchemaBuilder {
     const bw = Math.max(...list.map((n) => n.x + n.w)) - minX;
     const bh = Math.max(...list.map((n) => n.y + n.h)) - minY;
     const k = clamp(Math.min((cw - 100) / bw, (ch - 120) / bh), 0.15, 1);
-    this.view = { x: (cw - bw * k) / 2 - minX * k, y: (ch - bh * k) / 2 - minY * k, k };
+    this.view = { x: this.availLeft + (cw - bw * k) / 2 - minX * k, y: (ch - bh * k) / 2 - minY * k, k };
     if (animate) this.glide();
     this.applyView();
     this.save();
@@ -881,7 +943,7 @@ export class SchemaBuilder {
     const n = this.nodes.get(name);
     if (!n) return;
     const k = Math.max(this.view.k, 0.7);
-    this.view = { x: this.availWidth / 2 - (n.x + n.w / 2) * k, y: this.el.canvas.clientHeight / 2 - (n.y + n.h / 2) * k, k };
+    this.view = { x: this.availLeft + this.availWidth / 2 - (n.x + n.w / 2) * k, y: this.el.canvas.clientHeight / 2 - (n.y + n.h / 2) * k, k };
     this.glide();
     this.applyView();
     n.el.classList.remove("pulse");
@@ -1019,7 +1081,7 @@ export class SchemaBuilder {
     sub.textContent = [
       `${n} ${n === 1 ? L("objeto", "object") : L("objetos", "objects")}`,
       `${e} ${e === 1 ? L("relación", "relationship") : L("relaciones", "relationships")}`,
-      this.overflow ? L(`${this.overflow} hijos más en la pestaña Relaciones`, `${this.overflow} more children in the Relationships tab`) : null,
+      this.overflow ? L(`${this.overflow} hijos más en la pestaña Relacionados`, `${this.overflow} more children in the Related tab`) : null,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -1082,9 +1144,13 @@ export class SchemaBuilder {
         </div>`;
   }
 
+  /** Indicador de progreso sobre el lienzo. Si nada lo actualiza en BUSY_TIMEOUT se oculta solo. */
   busy(text) {
+    clearTimeout(this.busyTimer);
     this.el.busy.classList.toggle("hidden", !text);
-    if (text) this.el.busy.innerHTML = `<span class="spinner"></span>${esc(text)}`;
+    if (!text) return;
+    this.el.busy.innerHTML = `<span class="spinner"></span>${esc(text)}`;
+    this.busyTimer = setTimeout(() => this.busy(null), BUSY_TIMEOUT);
   }
 
   // ───────────────────────────────────────── Selección y panel de campos
@@ -1111,10 +1177,17 @@ export class SchemaBuilder {
     if (!this.describes.has(name)) this.loadDescribes([name]).then(() => this.panelObj === name && this.renderPanel({ field }));
     // Si la tarjeta queda tapada por el panel, se desplaza la vista.
     const n = this.nodes.get(name);
-    if (!wasOpen && n && (n.x + n.w) * this.view.k + this.view.x > this.availWidth - 20) {
-      this.view.x = this.availWidth - 60 - (n.x + n.w) * this.view.k;
-      this.glide();
-      this.applyView();
+    if (!wasOpen && n) {
+      const left = this.availLeft;
+      const right = left + this.availWidth;
+      const x0 = n.x * this.view.k + this.view.x;
+      const x1 = (n.x + n.w) * this.view.k + this.view.x;
+      const shift = this.narrow ? (x0 < left + 20 ? left + 40 - x0 : 0) : x1 > right - 20 ? right - 60 - x1 : 0;
+      if (shift) {
+        this.view.x += shift;
+        this.glide();
+        this.applyView();
+      }
     }
   }
 
@@ -1133,23 +1206,24 @@ export class SchemaBuilder {
     const d = this.describes.get(name);
     const head = `
       <div class="sch-p-head">
+        <button class="icon-btn sch-p-back" data-p="close" title="${esc(L("Volver a la lista de objetos", "Back to the object list"))}">${icon("arrow-left")}</button>
         <span class="sch-node-ico ${meta.custom ? "custom" : ""}">${icon("box")}</span>
         <div class="dh-title"><h3>${esc(meta.label)}</h3><p>${esc(name)}${meta.prefix ? ` · ${esc(meta.prefix)}` : ""}${meta.custom ? " · Custom" : ""}</p></div>
-        <button class="icon-btn" data-p="close" title="${esc(L("Cerrar panel (Esc)", "Close panel (Esc)"))}">${icon("x")}</button>
+        <button class="icon-btn sch-p-close" data-p="close" title="${esc(L("Cerrar panel (Esc)", "Close panel (Esc)"))}">${icon("x")}</button>
       </div>
       <div class="sch-p-actions">
-        ${meta.url ? `<a class="ghost-btn" data-sf href="${esc(this.ctx.url(meta.url))}">${icon("external")}<span>${esc(L("Abrir en Setup", "Open in Setup"))}</span></a>` : ""}
-        ${meta.queryable ? `<button class="ghost-btn" data-p="data">${icon("database")}<span>${esc(L("Ver registros", "View records"))}</span></button>` : ""}
-        <button class="ghost-btn" data-p="expand">${icon("share")}<span>${esc(L("Agregar relacionados", "Add related"))}</span></button>
+        ${meta.url ? `<a class="ghost-btn" data-sf href="${esc(this.ctx.url(meta.url))}" title="${esc(L("Abrir en Setup", "Open in Setup"))}">${icon("external")}<span>${esc(L("Abrir en Setup", "Open in Setup"))}</span></a>` : ""}
+        ${meta.queryable ? `<button class="ghost-btn" data-p="data" title="${esc(L("Ver registros", "View records"))}">${icon("database")}<span>${esc(L("Ver registros", "View records"))}</span></button>` : ""}
+        <button class="ghost-btn" data-p="expand" title="${esc(L("Agregar sus relacionados más cercanos al lienzo", "Add its closest related objects to the canvas"))}">${icon("share")}<span>${esc(L("Agregar relacionados", "Add related"))}</span></button>
       </div>`;
     if (!d) return (this.el.panel.innerHTML = `${head}<div class="ide-tree-msg sch-p-msg"><span class="spinner"></span>${esc(L("Leyendo campos…", "Reading fields…"))}</div>`);
     if (d.error) return (this.el.panel.innerHTML = `${head}<div class="sch-p-list"><div class="empty error"><div class="e-ico">${icon("alert")}</div><p>${esc(friendlyError(d.error))}</p></div></div>`);
     if (this.form) return (this.el.panel.innerHTML = head + this.formHtml(meta, d));
-    const rels = this.relationsOf(d);
+    const rels = this.relatedGroups(name, d);
     this.el.panel.innerHTML = `${head}
       <div class="sch-tabs">
         <button type="button" class="sch-tab ${this.panelTab === "fields" ? "on" : ""}" data-tab="fields">${esc(L("Campos", "Fields"))}<b>${d.fields.length}</b></button>
-        <button type="button" class="sch-tab ${this.panelTab === "rels" ? "on" : ""}" data-tab="rels">${esc(L("Relaciones", "Relationships"))}<b>${rels.parents.length + rels.children.length}</b></button>
+        <button type="button" class="sch-tab ${this.panelTab === "rels" ? "on" : ""}" data-tab="rels">${esc(L("Relacionados", "Related"))}<b>${rels.parents.length + rels.children.length}</b></button>
       </div>
       <div class="sch-p-tools">
         <label class="sch-search">${icon("search")}<input type="text" data-p-search value="${esc(this.panelQ)}" placeholder="${esc(
@@ -1161,6 +1235,17 @@ export class SchemaBuilder {
             : ""
         }
       </div>
+      ${
+        this.panelTab === "rels"
+          ? `<div class="sch-side-filter sch-rfilter">${[
+              ["all", L("Todos", "All")],
+              ["parents", L("Padres", "Parents")],
+              ["children", L("Hijos", "Children")],
+            ]
+              .map(([k, l]) => `<button type="button" class="sch-chipf ${this.relFilter === k ? "on" : ""}" data-rfilter="${k}">${esc(l)}</button>`)
+              .join("")}</div>`
+          : ""
+      }
       <div class="sch-p-list" data-p-list></div>`;
     this.renderPanelList();
     if (field) {
@@ -1225,36 +1310,93 @@ export class SchemaBuilder {
         : none;
       return;
     }
+    const { parents, children } = this.relatedGroups(this.panelObj, d);
+    const filt = (list) => list.filter((g) => match(g.obj, g.label, ...g.fields));
+    const ps = this.relFilter === "children" ? [] : filt(parents);
+    const cs = this.relFilter === "parents" ? [] : filt(children);
+    const section = (kind, title, list) => {
+      const addable = list.filter((g) => g.known && !this.nodes.has(g.obj)).length;
+      return `<div class="sch-sec sch-rsec"><span>${esc(title)}</span><b>${list.length}</b>${
+        addable ? `<button type="button" class="sch-addall" data-addall="${kind}" title="${esc(L("Agregar al lienzo los que faltan", "Add the missing ones to the canvas"))}">${icon("plus")}${esc(L(`Agregar ${addable}`, `Add ${addable}`))}</button>` : ""
+      }</div>${list.length ? list.map((g) => this.relRow(g, q)).join("") : none}`;
+    };
+    box.innerHTML = [
+      this.relFilter !== "children" ? section("parents", L("Padres · a los que apunta", "Parents · it points to"), ps) : "",
+      this.relFilter !== "parents" ? section("children", L("Hijos · apuntan a este objeto", "Children · point to it"), cs) : "",
+    ].join("");
+  }
+
+  /** Objetos relacionados agrupados por objeto (no por campo), con los campos que los conectan. */
+  relatedGroups(name, d) {
     const { parents, children } = this.relationsOf(d);
-    const ps = parents.filter((f) => match(f.name, f.label, ...f.referenceTo));
-    const cs = children.filter((c) => match(c.childSObject, c.field, c.relationshipName));
-    box.innerHTML = `
-      <div class="sch-sec">${esc(L("Padres · lookups de este objeto", "Parents · this object's lookups"))} <b>${ps.length}</b></div>
-      ${
-        ps.length
-          ? ps
-              .map(
-                (f) => `<div class="sch-rel ${isMD(f) ? "md" : ""}"><span class="sch-rel-field">${highlight(f.name, q)}</span><span class="sch-rel-arrow">${icon(
-                  "chevron-right"
-                )}</span>${f.referenceTo.slice(0, 6).map((t) => this.chip(t)).join("")}${f.referenceTo.length > 6 ? `<span class="sch-more">+${f.referenceTo.length - 6}</span>` : ""}<span class="sch-rel-kind">${
-                  isMD(f) ? "Master-Detail" : "Lookup"
-                }</span></div>`
-              )
-              .join("")
-          : none
-      }
-      <div class="sch-sec">${esc(L(`Hijos · objetos que apuntan a ${this.panelObj}`, `Children · objects pointing to ${this.panelObj}`))} <b>${cs.length}</b></div>
-      ${
-        cs.length
-          ? cs
-              .map(
-                (c) => `<div class="sch-rel ${c.cascadeDelete ? "md" : ""}">${this.chip(c.childSObject)}<span class="sch-rel-field">.${highlight(c.field, q)}</span>${
-                  c.relationshipName ? `<span class="sch-rel-kind">${highlight(c.relationshipName, q)}</span>` : ""
-                }</div>`
-              )
-              .join("")
-          : none
-      }`;
+    const group = (map, obj, field, extra) => {
+      if (obj === name) return;
+      const g = map.get(obj) || { obj, label: this.meta(obj).label, custom: this.meta(obj).custom, known: !!this.objects?.has(obj), fields: [], md: false, poly: true };
+      g.fields.push(field);
+      g.md ||= extra.md;
+      g.poly &&= extra.poly;
+      map.set(obj, g);
+    };
+    const pm = new Map();
+    parents.forEach((f) => f.referenceTo.forEach((t) => group(pm, t, f.name, { md: isMD(f), poly: f.referenceTo.length > MAX_POLY })));
+    const cm = new Map();
+    children.forEach((c) => group(cm, c.childSObject, c.field, { md: !!c.cascadeDelete, poly: false }));
+    // Primero los directos (no polimórficos masivos), después custom, después por etiqueta.
+    const sort = (list) => list.sort((a, b) => a.poly - b.poly || b.known - a.known || b.custom - a.custom || a.label.localeCompare(b.label));
+    return { parents: sort([...pm.values()]), children: sort([...cm.values()]) };
+  }
+
+  relRow(g, q) {
+    const on = this.nodes.has(g.obj);
+    const tip = !g.known
+      ? L(`${g.obj}: no está disponible en esta org`, `${g.obj}: not available in this org`)
+      : on
+        ? L(`${g.obj}: en el lienzo (click para ubicarlo)`, `${g.obj}: on the canvas (click to locate it)`)
+        : L(`Agregar ${g.obj} al lienzo`, `Add ${g.obj} to the canvas`);
+    const via = g.fields.length > 2 ? `${g.fields.slice(0, 2).join(", ")} +${g.fields.length - 2}` : g.fields.join(", ");
+    return `<button type="button" class="sch-obj sch-robj ${on ? "on" : ""}" data-robj="${esc(g.obj)}" ${g.known ? "" : "disabled"} title="${esc(`${tip}\n${g.fields.join(", ")}`)}">
+      <span class="sch-obj-check" data-rtoggle>${icon(on ? "check" : "plus")}</span>
+      <span class="sch-obj-text"><b>${highlight(g.label, q)}</b><span>${highlight(g.obj, q)} · ${highlight(via, q)}</span></span>
+      ${g.md ? '<span class="sch-obj-tag md" title="Master-Detail">M-D</span>' : ""}${g.custom ? '<span class="sch-obj-tag">C</span>' : ""}
+    </button>`;
+  }
+
+  /** Agrega objetos alrededor de otro: padres arriba, hijos abajo. Devuelve cuántos agregó. */
+  async addAround(name, parents, children) {
+    const c = this.nodes.get(name);
+    const add = [...parents, ...children].filter((o) => this.objects.has(o) && !this.nodes.has(o));
+    if (!c || !add.length) return 0;
+    const place = (list, y) =>
+      list.forEach((o, i) => {
+        const n = this.addNodeEl(o, c.x + c.w / 2 - (Math.min(list.length, 5) * 290) / 2 + (i % 5) * 290, y + Math.floor(i / 5) * 230 * Math.sign(y - c.y || 1));
+        n.el.classList.add("new");
+      });
+    place(parents.filter((o) => add.includes(o)), c.y - 300);
+    place(children.filter((o) => add.includes(o)), c.y + c.h + 120);
+    this.renderSide();
+    await this.loadDescribes(add);
+    this.refreshBodies();
+    resolveOverlaps([...this.nodes.values()], new Set(add));
+    this.nodes.forEach((n) => this.placeNode(n));
+    this.afterNodesChanged();
+    this.fit(true);
+    return add.length;
+  }
+
+  async addAllRelated(kind) {
+    const name = this.panelObj;
+    const d = this.describes.get(name);
+    if (!d?.fields) return;
+    const groups = this.relatedGroups(name, d)[kind];
+    const q = this.panelQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const list = groups
+      .filter((g) => g.known && !this.nodes.has(g.obj))
+      .filter((g) => !q.length || q.every((t) => [g.obj, g.label, ...g.fields].some((v) => v.toLowerCase().includes(t))))
+      .map((g) => g.obj);
+    if (list.length > 30 && !confirm(L(`¿Agregar ${list.length} objetos al lienzo?`, `Add ${list.length} objects to the canvas?`))) return;
+    const n = await this.addAround(name, kind === "parents" ? list : [], kind === "children" ? list : []);
+    if (n) toast(L(`Se agregaron ${n} objetos`, `Added ${n} objects`), "success", 2200);
+    if (this.panelObj === name && !this.form) this.renderPanelList();
   }
 
   onPanelClick(e) {
@@ -1263,6 +1405,25 @@ export class SchemaBuilder {
       this.panelTab = tab.dataset.tab;
       this.panelQ = "";
       return this.renderPanel();
+    }
+    const rf = e.target.closest("[data-rfilter]");
+    if (rf) {
+      this.relFilter = rf.dataset.rfilter;
+      this.el.panel.querySelectorAll("[data-rfilter]").forEach((x) => x.classList.toggle("on", x === rf));
+      return this.renderPanelList();
+    }
+    const all = e.target.closest("[data-addall]");
+    if (all) return this.addAllRelated(all.dataset.addall);
+    const robj = e.target.closest("[data-robj]");
+    if (robj) {
+      if (robj.disabled) return;
+      const o = robj.dataset.robj;
+      if (this.nodes.has(o)) {
+        if (!e.target.closest("[data-rtoggle]")) return this.centerOn(o);
+        this.removeNode(o);
+        return this.renderPanelList();
+      }
+      return this.addObject(o, { near: this.panelObj }).then(() => this.panelObj && !this.form && this.renderPanelList());
     }
     const add = e.target.closest("[data-add]");
     if (add) {
