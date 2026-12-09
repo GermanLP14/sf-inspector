@@ -1876,11 +1876,19 @@ body.side .combo-sm { min-width: 0; flex: 1 1 180px; }
 body.side .c-name { min-width: 180px; }
 body.side .table-scroll { max-height: calc(100vh - 250px); }
 body.side .toasts { left: 10px; right: 10px; bottom: 10px; align-items: stretch; }
-@media (min-width: 620px) {
-  /* Panel ancho: org y herramientas en una sola fila */
-  body.side .org { flex: 1 1 220px; }
-  body.side .topbar { justify-content: flex-start; }
+/* Pie fijo del panel lateral: org y configuración. Arriba quedan solo las herramientas de trabajo. */
+body.side .topbar { justify-content: flex-start; }
+body.side main { padding-bottom: 84px; }
+body.side .toasts { bottom: 70px; }
+.side-foot {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent); backdrop-filter: blur(16px) saturate(1.5); border-top: 1px solid var(--border);
 }
+body.side .side-foot .org { flex: 1 1 200px; }
+.side-foot-tools { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
+body.side .side-foot .org-menu { top: auto; bottom: calc(100% + 10px); transform: translateY(8px) scale(.97); transform-origin: bottom left; }
+body.side .side-foot .org.open .org-menu { transform: none; }
+body.side .side-foot .org-menu .menu-list { max-height: 50vh; overflow-y: auto; }
 
 /* Aviso del panel lateral: la pestaña activa es de otra org */
 .side-hint {
