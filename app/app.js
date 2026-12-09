@@ -10,6 +10,7 @@ import { RecordPanel } from "./record-panel.js";
 import { QueryConsole } from "./query-console.js";
 import { CodeIde } from "./code-ide.js";
 import { SchemaBuilder } from "./schema-view.js";
+import { UsersView } from "./users-view.js";
 import { AnalyticsStudio } from "./analytics-view.js";
 
 const SYNC_EVERY_MS = 60 * 1000; // re-sincronización periódica de la lista abierta
@@ -70,6 +71,7 @@ async function boot() {
     setCompact,
     goToData,
     sessionExpired,
+    openLink,
   };
 
   renderOrg({ name: hostInfo.name, user: session.host, kind: hostInfo.kind, kindKey: hostInfo.kindKey });
@@ -77,6 +79,7 @@ async function boot() {
 
   ctx.metadata = new MetadataView(ctx);
   ctx.data = new DataView(ctx);
+  ctx.users = new UsersView(ctx);
   ctx.record = new RecordPanel(ctx);
   ctx.console = new QueryConsole(ctx);
   ctx.ide = new CodeIde(ctx);
@@ -87,7 +90,7 @@ async function boot() {
   $("#open-console").addEventListener("click", () => {
     if (mode === "data" && ctx.data.meta) ctx.console.open({ soql: ctx.data.buildSoql(), mode: "data" });
     else if (mode === "metadata" && ctx.metadata.def) ctx.metadata.openConsole();
-    else ctx.console.open({ mode });
+    else ctx.console.open({ mode: mode === "users" ? "data" : mode });
   });
   $("#open-ide").addEventListener("click", () => ctx.ide.openWorkspace());
 
@@ -254,7 +257,7 @@ function watchActiveTab() {
 function bindSync() {
   const syncActive = (minAge) => {
     if (!ctx || document.visibilityState !== "visible") return;
-    (mode === "data" ? ctx.data : ctx.metadata).sync({ minAge });
+    viewFor(mode).sync({ minAge });
   };
   setInterval(() => syncActive(SYNC_EVERY_MS - 1000), SYNC_EVERY_MS);
   document.addEventListener("visibilitychange", () => syncActive(SYNC_ON_RETURN_MS));
@@ -264,12 +267,20 @@ function bindSync() {
 // ───────────────────────────────────────── Navegación
 function parseHash() {
   const h = new URLSearchParams(location.hash.slice(1));
-  return { m: h.get("m"), d: h.get("d") };
+  return { m: h.get("m"), d: h.get("d"), u: h.has("u") };
+}
+
+const VIEWS = { metadata: ["#view-metadata", "#md-picker"], data: ["#view-data", "#dt-picker"], users: ["#view-users", "#us-picker"] };
+
+function viewFor(m) {
+  return m === "data" ? ctx.data : m === "users" ? ctx.users : ctx.metadata;
 }
 
 function route() {
-  const { m, d } = parseHash();
-  if (d) {
+  const { m, d, u } = parseHash();
+  if (u) {
+    setMode("users");
+  } else if (d) {
     setMode("data", { skipActivate: true });
     ctx.data.activate();
     if (ctx.data.meta?.name !== d) ctx.data.open(d);
@@ -277,7 +288,7 @@ function route() {
     setMode("metadata", { skipActivate: true });
     if (ctx.metadata.def?.key !== m) ctx.metadata.open(m);
   } else {
-    setMode(mode || settings.mode || "metadata");
+    setMode(mode || (VIEWS[settings.mode] ? settings.mode : "metadata"));
   }
 }
 
@@ -312,25 +323,25 @@ function setMode(next, { skipActivate = false } = {}) {
     b.setAttribute("aria-selected", b.dataset.mode === next);
   });
   positionSlider();
-  $("#md-picker").classList.toggle("hidden", next !== "metadata");
-  $("#dt-picker").classList.toggle("hidden", next !== "data");
-  $("#view-metadata").classList.toggle("hidden", next !== "metadata");
-  $("#view-data").classList.toggle("hidden", next !== "data");
-  $("#hero-sub").textContent =
-    next === "metadata"
-      ? L(
-          "Código, flows, Agentforce, objetos, campos, reglas y más. Elige un tipo y filtra al instante.",
-          "Code, flows, Agentforce, objects, fields, rules and more. Pick a type and filter instantly."
-        )
-      : L(
-          "Records de cualquier objeto, con filtros por nombre, estado, dueño y fechas.",
-          "Records of any object, filtered by name, status, owner and dates."
-        );
-  if (changed) {
-    replayAnimation($(next === "metadata" ? "#view-metadata" : "#view-data"));
-    replayAnimation($(next === "metadata" ? "#md-picker" : "#dt-picker"), "pop-in");
+  for (const [k, [view, picker]] of Object.entries(VIEWS)) {
+    $(view).classList.toggle("hidden", next !== k);
+    $(picker).classList.toggle("hidden", next !== k);
   }
-  if (!skipActivate) (next === "metadata" ? ctx.metadata : ctx.data).activate();
+  if (next === "users") setHash("u");
+  else if (parseHash().u) setHash("");
+  $("#hero-sub").textContent = {
+    metadata: L(
+      "Código, flows, Agentforce, objetos, campos, reglas y más. Elige un tipo y filtra al instante.",
+      "Code, flows, Agentforce, objects, fields, rules and more. Pick a type and filter instantly."
+    ),
+    data: L("Records de cualquier objeto, con filtros por nombre, estado, dueño y fechas.", "Records of any object, filtered by name, status, owner and dates."),
+    users: L("Busca usuarios, revisa sus permisos e inicia sesión como ellos.", "Find users, review their permissions and log in as them."),
+  }[next];
+  if (changed) {
+    replayAnimation($(VIEWS[next][0]));
+    replayAnimation($(VIEWS[next][1]), "pop-in");
+  }
+  if (!skipActivate) viewFor(next).activate();
 }
 
 function positionSlider() {
@@ -367,9 +378,9 @@ function bindGlobal() {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
     if (e.key === "/" && !typing) {
       e.preventDefault();
-      (mode === "data" ? ctx.data.picker : ctx.metadata.picker).focus();
+      viewFor(mode).picker.focus();
     }
-    if (!typing && e.altKey && (e.key === "1" || e.key === "2")) setMode(e.key === "1" ? "metadata" : "data");
+    if (!typing && e.altKey && ["1", "2", "3"].includes(e.key)) setMode({ 1: "metadata", 2: "data", 3: "users" }[e.key]);
     if (e.altKey && e.key.toLowerCase() === "q") {
       e.preventDefault();
       $("#open-console").click();
