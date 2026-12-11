@@ -43,6 +43,7 @@ export class LicensesView {
   constructor(ctx) {
     this.ctx = ctx;
     this.filter = "bought";
+    this.secQ = {}; // búsqueda propia de cada sección
     this.items = null;
     this.errors = {};
     this.token = 0;
@@ -69,6 +70,12 @@ export class LicensesView {
     $("#li-kpis").addEventListener("click", (e) => {
       const k = e.target.closest("[data-lfilter]");
       if (k) this.setFilter(k.dataset.lfilter);
+    });
+    $("#li-list").addEventListener("input", (e) => {
+      const inp = e.target.closest("[data-lsec]");
+      if (!inp) return;
+      this.secQ[inp.dataset.lsec] = inp.value;
+      this.renderRows(inp.dataset.lsec);
     });
     $("#li-list").addEventListener("click", (e) => {
       const b = e.target.closest("[data-lusers]");
@@ -205,14 +212,24 @@ export class LicensesView {
     animateCount($("#li-count"), shown.length);
 
     const list = $("#li-list");
+    this.shown = shown;
+    this.q = q;
     const sections = KINDS.map((k) => {
-      const rows = shown.filter((it) => it.kind === k.key).sort(byUsage);
+      const rows = shown.filter((it) => it.kind === k.key);
       const err = this.errors[k.key];
       if (!rows.length && !err) return "";
       return `<section class="li-sec">
-        <div class="li-sec-head">${icon(k.icon)}<b>${esc(k.title)}</b><span>${rows.length}</span></div>
+        <div class="li-sec-head">${icon(k.icon)}<b>${esc(k.title)}</b>
+          ${
+            rows.length > 1
+              ? `<label class="li-sec-q">${icon("search")}<input type="search" data-lsec="${k.key}" value="${esc(this.secQ[k.key] || "")}" spellcheck="false" autocomplete="off" placeholder="${esc(
+                  L("Buscar en esta lista…", "Search this list…")
+                )}"></label>`
+              : ""
+          }
+          <span data-lsec-count="${k.key}">${rows.length}</span></div>
         ${err ? `<div class="li-err">${icon("alert")}<span>${esc(friendlyError(err))}</span></div>` : ""}
-        ${rows.map((it) => this.rowHtml(it, q)).join("")}
+        <div data-lrows="${k.key}"></div>
       </section>`;
     }).join("");
     list.innerHTML =
@@ -222,7 +239,24 @@ export class LicensesView {
         text: this.filter !== "all" ? L("Prueba con el filtro «Todas».", "Try the “All” filter.") : "",
         iconName: "key",
       });
+    KINDS.forEach((k) => list.querySelector(`[data-lrows="${k.key}"]`) && this.renderRows(k.key));
     replayAnimation(list);
+  }
+
+  /** Filas de una sección, con su búsqueda propia sumada a la del buscador general. */
+  renderRows(key) {
+    const box = $(`#li-list [data-lrows="${key}"]`);
+    if (!box) return;
+    const sq = (this.secQ[key] || "").trim();
+    const tokens = sq.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = this.shown.filter((it) => it.kind === key);
+    const rows = all.filter((it) => this.matches(it, tokens)).sort(byUsage);
+    const hl = [this.q, sq].filter(Boolean).join(" ");
+    box.innerHTML = rows.length
+      ? rows.map((it) => this.rowHtml(it, hl)).join("")
+      : `<div class="li-none">${esc(L("Nada coincide con la búsqueda", "Nothing matches the search"))}</div>`;
+    const c = $(`#li-list [data-lsec-count="${key}"]`);
+    if (c) c.textContent = sq ? `${rows.length} / ${all.length}` : all.length;
   }
 
   passesWith(it, filter) {
