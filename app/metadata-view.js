@@ -5,6 +5,7 @@ import { analyzeMetadata } from "../lib/conflicts.js";
 import { L, locale } from "../lib/i18n.js";
 import { Combobox, MultiSelect } from "./combobox.js";
 import { ConflictDrawer } from "./conflict-drawer.js";
+import { AccessPanel, accessModeFor } from "./access-view.js";
 import { canEditCode } from "./code-ide.js";
 import {
   $,
@@ -40,6 +41,7 @@ export class MetadataView {
     this.cache = new Map();
     this.pendingLoads = new Map();
     this.drawer = new ConflictDrawer(ctx);
+    this.access = new AccessPanel(ctx);
     this.def = null;
     this.rows = [];
     this.filtered = [];
@@ -182,6 +184,8 @@ export class MetadataView {
         this.drawer.open(this.rows[Number(healthBtn.dataset.health)], this.def, this.rows.analysis);
         return;
       }
+      const acc = e.target.closest("[data-access]");
+      if (acc) return this.access.open(this.def, this.rows[Number(acc.dataset.access)]);
       const objBtn = e.target.closest("[data-filter-object]");
       if (objBtn) {
         this.objectFilter.setValue(objBtn.dataset.filterObject);
@@ -837,6 +841,11 @@ export class MetadataView {
                 ? `<button class="row-btn" data-goto-data="${esc(r.dataObject)}" title="${esc(
                     L(`Ver registros de ${r.name}`, `View ${r.name} records`)
                   )}">${icon("database")}</button>`
+                : ""
+            }
+            ${
+              accessModeFor(this.def.key)
+                ? `<button class="row-btn access" data-access="${r._i}" title="${esc(L("Accedido por: qué perfiles y permission sets dan acceso", "Accessed by: which profiles and permission sets grant access"))}">${icon("shield-check")}</button>`
                 : ""
             }
             <button class="row-btn" data-copy="${esc(r.name)}" title="${esc(L("Copiar nombre", "Copy name"))}">${icon("copy")}</button>
