@@ -121,8 +121,8 @@ export class UsersView {
   filterByLicense(license) {
     this.filters.license = license;
     $("#us-license").innerHTML = license
-      ? `<span class="chip-btn on us-lic">${icon("key")}<span>${esc(license.label)}</span><button type="button" data-unlicense title="${esc(
-          L("Quitar el filtro de licencia", "Remove the license filter")
+      ? `<span class="chip-btn on us-lic">${icon({ profile: "users", ps: "shield-check", psg: "layers" }[license.kind] || "key")}<span>${esc(license.label)}</span><button type="button" data-unlicense title="${esc(
+          L("Quitar el filtro", "Remove the filter")
         )}">${icon("x")}</button></span>`
       : "";
     this.load();
@@ -147,6 +147,9 @@ export class UsersView {
     const lic = this.filters.license;
     if (lic?.kind === "user") where.push(`Profile.UserLicenseId = '${soqlEscape(lic.id)}'`);
     if (lic?.kind === "psl") where.push(`Id IN (SELECT AssigneeId FROM PermissionSetLicenseAssign WHERE PermissionSetLicenseId = '${soqlEscape(lic.id)}')`);
+    if (lic?.kind === "profile") where.push(`ProfileId = '${soqlEscape(lic.id)}'`);
+    if (lic?.kind === "ps") where.push(`Id IN (SELECT AssigneeId FROM PermissionSetAssignment WHERE PermissionSetId = '${soqlEscape(lic.id)}')`);
+    if (lic?.kind === "psg") where.push(`Id IN (SELECT AssigneeId FROM PermissionSetAssignment WHERE PermissionSetGroupId = '${soqlEscape(lic.id)}')`);
     if (lic?.kind === "pkg") where.push(`Id IN (SELECT UserId FROM UserPackageLicense WHERE PackageLicenseId = '${soqlEscape(lic.id)}')`);
     if (this.filters.type === "internal") where.push("UserType = 'Standard'");
     if (this.filters.type === "external") where.push(`UserType IN (${[...EXTERNAL_TYPES].map((t) => `'${t}'`).join(", ")})`);
