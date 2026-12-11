@@ -363,6 +363,7 @@ function goToData(objectName) {
 function bindModes() {
   $$(".mode-switch [data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
   window.addEventListener("resize", positionSlider);
+  document.fonts?.ready.then(positionSlider); // con la fuente cargada cambian los anchos
 }
 
 function setMode(next, { skipActivate = false } = {}) {
@@ -397,7 +398,27 @@ function setMode(next, { skipActivate = false } = {}) {
   if (!skipActivate) viewFor(next).activate();
 }
 
+/**
+ * Si los modos no entran a lo ancho (p. ej. en el panel lateral), primero se deja el texto solo en el
+ * modo activo y, si aún no alcanza, se muestran solo los íconos (el nombre queda en el tooltip).
+ */
+function fitModeSwitch() {
+  const sw = $("[data-mode]")?.closest(".mode-switch");
+  if (!sw) return;
+  sw.querySelectorAll("[data-mode]").forEach((b) => (b.title ||= b.textContent.trim()));
+  const box = sw.parentElement;
+  const css = getComputedStyle(box);
+  const avail = box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+  const fits = () => sw.scrollWidth <= Math.min(avail, sw.clientWidth + 1);
+  sw.classList.remove("fit-active", "fit-icons");
+  if (fits()) return;
+  sw.classList.add("fit-active");
+  if (fits()) return;
+  sw.classList.replace("fit-active", "fit-icons");
+}
+
 function positionSlider() {
+  fitModeSwitch();
   const active = $(".mode-switch [data-mode].active");
   const slider = $(".mode-slider");
   if (!active || !slider) return;
