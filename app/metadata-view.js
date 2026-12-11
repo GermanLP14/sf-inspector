@@ -223,6 +223,8 @@ export class MetadataView {
       card.style.setProperty("--my", `${e.clientY - r.top}px`);
     });
 
+    window.addEventListener("resize", debounce(() => this.fitTable(), 120));
+
     new IntersectionObserver(
       (entries) => {
         if (entries.some((en) => en.isIntersecting) && this.rendered < this.filtered.length) this.renderMore();
@@ -283,6 +285,7 @@ export class MetadataView {
 
   /** Llamado cuando el usuario vuelve a la pestaña Metadata. */
   activate() {
+    requestAnimationFrame(() => this.fitTable()); // el ancho pudo cambiar mientras estaba oculta
     if (this.def) {
       this.ctx.setHash(`m=${this.def.key}`);
       this.ctx.setCompact(true);
@@ -765,6 +768,7 @@ export class MetadataView {
     const slice = this.filtered.slice(start, start + count);
     this.el.tbody.insertAdjacentHTML("beforeend", slice.map((r, i) => this.rowHtml(r, i)).join(""));
     this.rendered += slice.length;
+    if (start === 0) this.fitTable();
     const total = this.filtered.length;
     this.el.foot.innerHTML = total
       ? `<span>${L("Mostrando", "Showing")} <b>${fmt(this.rendered)}</b> ${L("de", "of")} <b>${fmt(total)}</b>${
@@ -773,53 +777,9 @@ export class MetadataView {
       : "";
   }
 
-  rowHtml(r, i) {
-    const q = this.state.q;
-    const href = r.url ? this.ctx.url(r.url) : null;
-    const isNew = r._new && Date.now() - r._new < NEW_HIGHLIGHT_MS;
-    const cells = this.cols.map((c) => {
-      switch (c.key) {
-        case "name":
-          return `<td class="c-name"><div class="cell-name">
-            <div class="name-line">${
-              href
-                ? `<a class="name-link" data-sf href="${esc(href)}">${highlight(r.name, q)}</a>`
-                : `<span class="name-link">${highlight(r.name, q)}</span>`
-            }${this.healthBtn(r)}${isNew ? `<span class="chip new">${esc(L("Nuevo", "New"))}</span>` : ""}</div>
-            ${r.label ? `<span class="sub" title="${esc(r.label)}">${highlight(r.label, q)}</span>` : ""}
-            ${
-              r.namespace || r.badges.length
-                ? `<div class="chips">${r.namespace ? `<span class="chip ns">${esc(r.namespace)}</span>` : ""}${r.badges
-                    .map((b) => `<span class="chip">${highlight(b, q)}</span>`)
-                    .join("")}</div>`
-                : ""
-            }
-          </div></td>`;
-        case "object":
-          return `<td>${
-            r.object
-              ? `<button class="obj-pill" data-filter-object="${esc(r.object)}" title="${esc(L("Filtrar por", "Filter by"))} ${esc(
-                  r.object
-                )}">${icon("box")}${highlight(r.object, q)}</button>`
-              : '<span class="dash">—</span>'
-          }</td>`;
-        case "category":
-          return `<td>${r.category ? `<span class="chip cat">${highlight(r.category, q)}</span>` : '<span class="dash">—</span>'}</td>`;
-        case "active":
-          return `<td>${
-            r.active === null
-              ? '<span class="dash">—</span>'
-              : `<span class="pill" style="--k:${r.active ? "#10b981" : "#94a3b8"}">${
-                  r.active ? L("Activo", "Active") : L("Inactivo", "Inactive")
-                }</span>`
-          }</td>`;
-        case "lastModified":
-          return `<td>${whenCell(r.lastModified)}${
-            r.lastModifiedBy ? `<span class="by">${L("por", "by")} ${esc(r.lastModifiedBy)}</span>` : ""
-          }</td>`;
-        default:
-          return `<td class="c-actions">
-            ${
+  /** Botones de la fila: en la última columna, o debajo del nombre cuando la tabla no entra a lo ancho. */
+  actionsHtml(r, href) {
+    return `            ${
               canEditCode(this.def.key)
                 ? `<button class="row-btn code" data-edit-code="${r._i}" title="${esc(L("Abrir en el IDE (ver y editar código)", "Open in the IDE (view and edit code)"))}">${icon("code")}</button>`
                 : ""
@@ -849,8 +809,65 @@ export class MetadataView {
                 : ""
             }
             <button class="row-btn" data-copy="${esc(r.name)}" title="${esc(L("Copiar nombre", "Copy name"))}">${icon("copy")}</button>
-            ${href ? `<a class="row-btn" data-sf href="${esc(href)}" title="${esc(L("Abrir en Salesforce", "Open in Salesforce"))}">${icon("external")}</a>` : ""}
-          </td>`;
+            ${href ? `<a class="row-btn" data-sf href="${esc(href)}" title="${esc(L("Abrir en Salesforce", "Open in Salesforce"))}">${icon("external")}</a>` : ""}`;
+  }
+
+  /** Si la tabla no entra a lo ancho (p. ej. en el panel lateral), las acciones pasan debajo del nombre. */
+  fitTable() {
+    const sc = $("#md-scroll");
+    if (!sc || !sc.clientWidth || !this.el.tbody.rows.length) return; // oculta: se mide al volver
+    sc.classList.remove("acts-below");
+    if (sc.scrollWidth > sc.clientWidth + 1) sc.classList.add("acts-below");
+  }
+
+  rowHtml(r, i) {
+    const q = this.state.q;
+    const href = r.url ? this.ctx.url(r.url) : null;
+    const isNew = r._new && Date.now() - r._new < NEW_HIGHLIGHT_MS;
+    const acts = this.actionsHtml(r, href);
+    const cells = this.cols.map((c) => {
+      switch (c.key) {
+        case "name":
+          return `<td class="c-name"><div class="cell-name">
+            <div class="name-line">${
+              href
+                ? `<a class="name-link" data-sf href="${esc(href)}">${highlight(r.name, q)}</a>`
+                : `<span class="name-link">${highlight(r.name, q)}</span>`
+            }${this.healthBtn(r)}${isNew ? `<span class="chip new">${esc(L("Nuevo", "New"))}</span>` : ""}</div>
+            ${r.label ? `<span class="sub" title="${esc(r.label)}">${highlight(r.label, q)}</span>` : ""}
+            ${
+              r.namespace || r.badges.length
+                ? `<div class="chips">${r.namespace ? `<span class="chip ns">${esc(r.namespace)}</span>` : ""}${r.badges
+                    .map((b) => `<span class="chip">${highlight(b, q)}</span>`)
+                    .join("")}</div>`
+                : ""
+            }
+            <div class="row-acts-below">${acts}</div>
+          </div></td>`;
+        case "object":
+          return `<td>${
+            r.object
+              ? `<button class="obj-pill" data-filter-object="${esc(r.object)}" title="${esc(L("Filtrar por", "Filter by"))} ${esc(
+                  r.object
+                )}">${icon("box")}${highlight(r.object, q)}</button>`
+              : '<span class="dash">—</span>'
+          }</td>`;
+        case "category":
+          return `<td>${r.category ? `<span class="chip cat">${highlight(r.category, q)}</span>` : '<span class="dash">—</span>'}</td>`;
+        case "active":
+          return `<td>${
+            r.active === null
+              ? '<span class="dash">—</span>'
+              : `<span class="pill" style="--k:${r.active ? "#10b981" : "#94a3b8"}">${
+                  r.active ? L("Activo", "Active") : L("Inactivo", "Inactive")
+                }</span>`
+          }</td>`;
+        case "lastModified":
+          return `<td>${whenCell(r.lastModified)}${
+            r.lastModifiedBy ? `<span class="by">${L("por", "by")} ${esc(r.lastModifiedBy)}</span>` : ""
+          }</td>`;
+        default:
+          return `<td class="c-actions">${acts}</td>`;
       }
     });
     return `<tr style="--i:${i}" class="${isNew ? "is-new" : ""} ${r._flash ? "is-updated" : ""}">${cells.join("")}</tr>`;
