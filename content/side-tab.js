@@ -1,5 +1,6 @@
 // Pestañita flotante en el borde derecho de las páginas de Salesforce (a media altura).
-// Al hacer clic abre OrgGadget en el panel lateral del navegador, con la org de esta página.
+// Al hacer clic abre OrgGadget en el panel lateral del navegador, con la org de esta página;
+// si el panel ya está abierto, lo cierra.
 // Va dentro de un shadow DOM para que los estilos de Salesforce no la afecten (ni al revés).
 (() => {
   if (window.top !== window || document.getElementById("orggadget-side-tab")) return;
@@ -21,7 +22,7 @@
       svg { width: 15px; height: 15px; }
       @media print { button { display: none; } }
     </style>
-    <button type="button" title="OrgGadget: abrir en el panel lateral / open in the side panel" aria-label="OrgGadget">
+    <button type="button" title="OrgGadget: abrir o cerrar el panel lateral / open or close the side panel" aria-label="OrgGadget">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
     </button>`;
 

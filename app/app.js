@@ -2,7 +2,7 @@
 import { getSessionForHost, listSessions, describeHost, lightningHost, isSalesforceHost } from "../lib/session.js";
 import { SalesforceApi } from "../lib/sfapi.js";
 import { L, lang, setLang, translateStatic } from "../lib/i18n.js";
-import { SIDE_INTENT_KEY, openSidePanel, sidePanelSupported, takeSideIntent } from "../lib/side-panel.js";
+import { SIDE_INTENT_KEY, SIDE_PANEL_PORT, openSidePanel, sidePanelSupported, takeSideIntent } from "../lib/side-panel.js";
 import { $, $$, icon, esc, toast, storage, hydrateIcons, initials, replayAnimation } from "./ui.js";
 import { MetadataView } from "./metadata-view.js";
 import { DataView } from "./data-view.js";
@@ -149,6 +149,24 @@ async function detectPlace() {
   }
   document.body.classList.toggle("side", place.side);
   if (place.side) buildSideFooter();
+  if (!tab && place.windowId != null) connectSidePanelPort();
+}
+
+/**
+ * El panel lateral le avisa al service worker que está abierto en esta ventana. Así la pestañita
+ * de las páginas de Salesforce lo cierra si ya está abierto. Si el service worker se reinicia,
+ * el puerto se corta y se vuelve a conectar.
+ */
+function connectSidePanelPort() {
+  let port;
+  try {
+    port = chrome.runtime.connect({ name: SIDE_PANEL_PORT });
+  } catch {
+    return; // la extensión se recargó: este panel ya no sirve
+  }
+  port.postMessage({ windowId: place.windowId });
+  port.onMessage.addListener((msg) => msg?.type === "close" && window.close());
+  port.onDisconnect.addListener(() => setTimeout(connectSidePanelPort, 300));
 }
 
 /**
