@@ -189,6 +189,9 @@ body.compact .picker-hint { opacity: 0; max-height: 0; margin-top: -6px; }
 .mode-switch button:hover { color: var(--text); }
 .mode-switch button.active { color: #fff; }
 .mode-switch button.active .ico { transform: scale(1.12) rotate(-6deg); }
+/* Sin lugar para todos los nombres: solo el del modo activo, o solo íconos (ver fitModeSwitch en app.js) */
+.mode-switch.fit-active button:not(.active) > span, .mode-switch.fit-icons button > span { display: none; }
+.mode-switch.fit-icons button { padding-left: 16px; padding-right: 16px; }
 .mode-slider {
   position: absolute; z-index: 0; top: 5px; bottom: 5px; left: 5px; width: 0; border-radius: 11px;
   background: var(--grad); box-shadow: 0 8px 20px -8px rgba(99, 102, 241, .85);
