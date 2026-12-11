@@ -1,5 +1,6 @@
 // Service worker: atajos de teclado para abrir el explorador sobre la org de la pestaña actual,
-// en una pestaña nueva (Alt+Shift+O) o en el panel lateral (Alt+Shift+L).
+// en una pestaña nueva (Alt+Shift+O) o en el panel lateral (Alt+Shift+L), y la pestañita
+// flotante de las páginas de Salesforce.
 import { getSessionForHost, isSalesforceHost } from "./lib/session.js";
 import { openSidePanel, sidePanelSupported } from "./lib/side-panel.js";
 
@@ -30,6 +31,30 @@ chrome.commands.onCommand.addListener(async (command, commandTab) => {
     url: chrome.runtime.getURL(`app/app.html${host ? `?host=${encodeURIComponent(host)}` : ""}`),
     index: tab ? tab.index + 1 : undefined,
   });
+});
+
+// Pestañita flotante de las páginas de Salesforce (content/side-tab.js): abre el panel lateral.
+// Se abre sin await, todavía dentro del clic que originó el mensaje; si Chrome no lo permite,
+// se abre OrgGadget en una pestaña nueva como alternativa.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type !== "orggadget:open-side-panel" || !sender.tab) return;
+  let host = null;
+  try {
+    const { hostname } = new URL(sender.tab.url || sender.url || "");
+    if (isSalesforceHost(hostname)) host = hostname;
+  } catch {
+    host = null;
+  }
+  const fallback = async () => {
+    const session = host ? await getSessionForHost(host) : null;
+    chrome.tabs.create({
+      url: chrome.runtime.getURL(`app/app.html${session ? `?host=${encodeURIComponent(session.host)}` : ""}`),
+      index: sender.tab.index + 1,
+      windowId: sender.tab.windowId,
+    });
+  };
+  if (!sidePanelSupported()) return void fallback();
+  openSidePanel({ windowId: sender.tab.windowId }, { host }).catch(fallback);
 });
 
 // Limpieza: borra lo que guardaba el login con credenciales (función retirada), incluidas las
