@@ -11,6 +11,7 @@ import { QueryConsole } from "./query-console.js";
 import { CodeIde } from "./code-ide.js";
 import { SchemaBuilder } from "./schema-view.js";
 import { UsersView } from "./users-view.js";
+import { LicensesView } from "./licenses-view.js";
 import { AnalyticsStudio } from "./analytics-view.js";
 
 const SYNC_EVERY_MS = 60 * 1000; // re-sincronización periódica de la lista abierta
@@ -72,6 +73,7 @@ async function boot() {
     goToData,
     sessionExpired,
     openLink,
+    goToUsers,
   };
 
   renderOrg({ name: hostInfo.name, user: session.host, kind: hostInfo.kind, kindKey: hostInfo.kindKey });
@@ -80,6 +82,8 @@ async function boot() {
   ctx.metadata = new MetadataView(ctx);
   ctx.data = new DataView(ctx);
   ctx.users = new UsersView(ctx);
+  ctx.licenses = new LicensesView(ctx);
+  $("#li-setup").href = ctx.url("/lightning/setup/CompanyProfileInfo/home");
   ctx.record = new RecordPanel(ctx);
   ctx.console = new QueryConsole(ctx);
   ctx.ide = new CodeIde(ctx);
@@ -90,7 +94,7 @@ async function boot() {
   $("#open-console").addEventListener("click", () => {
     if (mode === "data" && ctx.data.meta) ctx.console.open({ soql: ctx.data.buildSoql(), mode: "data" });
     else if (mode === "metadata" && ctx.metadata.def) ctx.metadata.openConsole();
-    else ctx.console.open({ mode: mode === "users" ? "data" : mode });
+    else ctx.console.open({ mode: mode === "users" || mode === "licenses" ? "data" : mode });
   });
   $("#open-ide").addEventListener("click", () => ctx.ide.openWorkspace());
 
@@ -300,19 +304,27 @@ function bindSync() {
 // ───────────────────────────────────────── Navegación
 function parseHash() {
   const h = new URLSearchParams(location.hash.slice(1));
-  return { m: h.get("m"), d: h.get("d"), u: h.has("u") };
+  return { m: h.get("m"), d: h.get("d"), u: h.has("u"), l: h.has("l") };
 }
 
-const VIEWS = { metadata: ["#view-metadata", "#md-picker"], data: ["#view-data", "#dt-picker"], users: ["#view-users", "#us-picker"] };
+const VIEWS = {
+  metadata: ["#view-metadata", "#md-picker"],
+  data: ["#view-data", "#dt-picker"],
+  users: ["#view-users", "#us-picker"],
+  licenses: ["#view-licenses", "#li-picker"],
+};
+const MODE_HASH = { users: "u", licenses: "l" }; // modos sin hash propio de su vista
 
 function viewFor(m) {
-  return m === "data" ? ctx.data : m === "users" ? ctx.users : ctx.metadata;
+  return { data: ctx.data, users: ctx.users, licenses: ctx.licenses }[m] || ctx.metadata;
 }
 
 function route() {
-  const { m, d, u } = parseHash();
+  const { m, d, u, l } = parseHash();
   if (u) {
     setMode("users");
+  } else if (l) {
+    setMode("licenses");
   } else if (d) {
     setMode("data", { skipActivate: true });
     ctx.data.activate();
@@ -332,6 +344,13 @@ function setHash(h) {
 
 function setCompact(on) {
   document.body.classList.toggle("compact", on);
+}
+
+/** Users filtrado por quienes tienen una licencia (desde la vista de Licencias). */
+function goToUsers(license) {
+  setMode("users", { skipActivate: true });
+  ctx.users.filterByLicense(license);
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function goToData(objectName) {
@@ -360,8 +379,8 @@ function setMode(next, { skipActivate = false } = {}) {
     $(view).classList.toggle("hidden", next !== k);
     $(picker).classList.toggle("hidden", next !== k);
   }
-  if (next === "users") setHash("u");
-  else if (parseHash().u) setHash("");
+  if (MODE_HASH[next]) setHash(MODE_HASH[next]);
+  else if (parseHash().u || parseHash().l) setHash("");
   $("#hero-sub").textContent = {
     metadata: L(
       "Código, flows, Agentforce, objetos, campos, reglas y más. Elige un tipo y filtra al instante.",
@@ -369,6 +388,7 @@ function setMode(next, { skipActivate = false } = {}) {
     ),
     data: L("Records de cualquier objeto, con filtros por nombre, estado, dueño y fechas.", "Records of any object, filtered by name, status, owner and dates."),
     users: L("Busca usuarios, revisa sus permisos e inicia sesión como ellos.", "Find users, review their permissions and log in as them."),
+    licenses: L("Cuántas licencias compró la org, cuántas están en uso y cuántas quedan.", "How many licenses the org bought, how many are in use and how many are left."),
   }[next];
   if (changed) {
     replayAnimation($(VIEWS[next][0]));
@@ -413,7 +433,7 @@ function bindGlobal() {
       e.preventDefault();
       viewFor(mode).picker.focus();
     }
-    if (!typing && e.altKey && ["1", "2", "3"].includes(e.key)) setMode({ 1: "metadata", 2: "data", 3: "users" }[e.key]);
+    if (!typing && e.altKey && ["1", "2", "3", "4"].includes(e.key)) setMode({ 1: "metadata", 2: "data", 3: "users", 4: "licenses" }[e.key]);
     if (e.altKey && e.key.toLowerCase() === "q") {
       e.preventDefault();
       $("#open-console").click();

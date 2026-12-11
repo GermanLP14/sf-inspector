@@ -63,7 +63,7 @@ export class UsersView {
   constructor(ctx) {
     this.ctx = ctx;
     this.root = $("#view-users");
-    this.filters = { active: true, type: "" };
+    this.filters = { active: true, type: "", license: null }; // license: { kind: user|psl|pkg, id, label }
     this.token = 0;
     this.users = [];
     this.buildPicker();
@@ -98,6 +98,9 @@ export class UsersView {
       this.load();
     });
     $("#us-refresh").addEventListener("click", () => this.load());
+    $("#us-license").addEventListener("click", (e) => {
+      if (e.target.closest("[data-unlicense]")) this.filterByLicense(null);
+    });
     $("#us-list").addEventListener("click", (e) => {
       const row = e.target.closest("[data-user]");
       if (!row) return;
@@ -112,6 +115,17 @@ export class UsersView {
 
   activate() {
     if (!this.loaded) this.load();
+  }
+
+  /** Muestra solo quienes tienen una licencia (o quita el filtro con null). */
+  filterByLicense(license) {
+    this.filters.license = license;
+    $("#us-license").innerHTML = license
+      ? `<span class="chip-btn on us-lic">${icon("key")}<span>${esc(license.label)}</span><button type="button" data-unlicense title="${esc(
+          L("Quitar el filtro de licencia", "Remove the license filter")
+        )}">${icon("x")}</button></span>`
+      : "";
+    this.load();
   }
 
   focus() {
@@ -130,6 +144,10 @@ export class UsersView {
       where.push(`(Name LIKE ${like} OR Username LIKE ${like} OR Email LIKE ${like} OR Alias LIKE ${like} OR Profile.Name LIKE ${like})`);
     }
     if (this.filters.active && !ID_RE.test(q)) where.push("IsActive = true");
+    const lic = this.filters.license;
+    if (lic?.kind === "user") where.push(`Profile.UserLicenseId = '${soqlEscape(lic.id)}'`);
+    if (lic?.kind === "psl") where.push(`Id IN (SELECT AssigneeId FROM PermissionSetLicenseAssign WHERE PermissionSetLicenseId = '${soqlEscape(lic.id)}')`);
+    if (lic?.kind === "pkg") where.push(`Id IN (SELECT UserId FROM UserPackageLicense WHERE PackageLicenseId = '${soqlEscape(lic.id)}')`);
     if (this.filters.type === "internal") where.push("UserType = 'Standard'");
     if (this.filters.type === "external") where.push(`UserType IN (${[...EXTERNAL_TYPES].map((t) => `'${t}'`).join(", ")})`);
     return `SELECT Id, Name, Username, Email, Alias, IsActive, UserType, Title, Profile.Name, UserRole.Name, LastLoginDate FROM User${
