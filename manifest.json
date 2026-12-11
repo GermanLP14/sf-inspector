@@ -37,6 +37,21 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.lightning.force.com/*",
+        "https://*.my.salesforce.com/*",
+        "https://*.my.salesforce-setup.com/*",
+        "https://*.cloudforce.com/*",
+        "https://*.lightning.force.mil/*",
+        "https://*.my.salesforce.mil/*",
+        "https://*.sfcrmproducts.cn/*"
+      ],
+      "js": ["content/side-tab.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "side_panel": {
     "default_path": "app/app.html"
   },

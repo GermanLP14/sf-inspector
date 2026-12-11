@@ -12,7 +12,7 @@ $version = $manifest.version
 $out = Join-Path (Split-Path $root -Parent) "OrgGadget-$version.zip"
 
 # Solo lo que necesita la extensión en tiempo de ejecución.
-$include = @("manifest.json", "background.js", "app", "lib", "popup", "styles", "icons")
+$include = @("manifest.json", "background.js", "app", "content", "lib", "popup", "styles", "icons")
 
 if (Test-Path $out) { Remove-Item -Force $out }
 $zip = [System.IO.Compression.ZipFile]::Open($out, [System.IO.Compression.ZipArchiveMode]::Create)
