@@ -42,14 +42,14 @@ async function boot() {
   if (intent?.hash) history.replaceState(null, "", `${location.pathname}${location.search}${intent.hash}`);
   if (intent?.open) pendingTool = intent.open;
   const requested = intent?.host || params.get("host");
-  let session = requested ? await getSessionForHost(requested) : null;
+  let session = requested ? await getSessionForHost(requested, { verify: true }) : null;
   let host = requested;
   if (!requested) {
     const tabHost = place.side ? await activeTabHost() : null;
-    if (tabHost) session = await getSessionForHost(tabHost);
+    if (tabHost) session = await getSessionForHost(tabHost, { verify: true });
     if (!session) {
       host = await storage.get("lastHost", null);
-      session = host ? await getSessionForHost(host) : null;
+      session = host ? await getSessionForHost(host, { verify: true }) : null;
     }
   }
   if (!session) return showBlocker(host);
@@ -686,7 +686,7 @@ function recoverFromActiveTab(expired) {
   const deadSid = expired ? ctx?.session.sid : null; // la cookie de una sesión expirada puede seguir ahí
   const check = async () => {
     const host = await activeTabHost();
-    const session = host ? await getSessionForHost(host) : null;
+    const session = host ? await getSessionForHost(host, { verify: true }) : null;
     if (session && session.sid !== deadSid) switchOrg(session.host);
   };
   chrome.tabs.onActivated.addListener((info) => info.windowId === place.windowId && check());

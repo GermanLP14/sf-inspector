@@ -1,4 +1,4 @@
-import { getSessionForHost, listSessions, isSessionAlive, describeHost, isSalesforceHost, lightningHost } from "../lib/session.js";
+import { getSessionForHost, listSessions, describeHost, isSalesforceHost, lightningHost } from "../lib/session.js";
 import { L, lang, setLang, translateStatic } from "../lib/i18n.js";
 import { $, icon, esc, initials, hydrateIcons, storage, highlight } from "../app/ui.js";
 import { DEFAULT_FAVS, FAV_SLOTS, GROUPS, SF_PAGES, catalog, favById, normalizeFavs } from "./favorites.js";
@@ -39,8 +39,8 @@ async function init() {
   render(); // se muestra enseguida; las sesiones se verifican con Salesforce y se actualiza
 
   // Solo se listan orgs cuya sesión sigue viva (la cookie puede quedar aunque la sesión haya expirado).
-  const [currentAlive, sessions] = await Promise.all([state.current ? isSessionAlive(state.current) : null, listSessions()]);
-  if (currentAlive === false) state.current = null;
+  const [current, sessions] = await Promise.all([state.current ? getSessionForHost(hostname, { verify: true }) : null, listSessions()]);
+  state.current = current;
   state.sessions = sessions.filter((s) => !state.current || s.orgId !== state.current.orgId);
   if (!state.favEdit) render();
 

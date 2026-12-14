@@ -263,6 +263,15 @@ async function loginAs(ctx, user, { incognito }) {
   const url = `https://${ctx.session.host}/secur/frontdoor.jsp?${new URLSearchParams({ sid: ctx.session.sid, retURL: path })}`;
   try {
     await chrome.windows.create({ url, incognito: true, focused: true });
+    // frontdoor.jsp reutiliza tu sesión: cerrarla allá (o un Login As que falla y te saca) también la cierra acá.
+    toast(
+      L(
+        "La ventana de incógnito usa tu misma sesión: si cierras sesión ahí, también se cierra en esta ventana.",
+        "The incognito window shares your session: logging out there also logs you out here."
+      ),
+      "info",
+      6000
+    );
   } catch {
     const allowed = await new Promise((r) => {
       try {
