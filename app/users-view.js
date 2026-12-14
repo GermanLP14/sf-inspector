@@ -242,8 +242,8 @@ function loginAsPath(ctx, userId) {
 
 /**
  * Login As como en Setup (servlet.su). En una pestaña nueva, la sesión del navegador para esta org
- * pasa a ser la del usuario hasta que se cierre su sesión. En incógnito, frontdoor.jsp abre la
- * sesión actual en la ventana privada y desde ahí se hace el Login As, sin tocar la ventana normal.
+ * pasa a ser la del usuario hasta que se cierre su sesión. En incógnito se pide a Salesforce un
+ * frontdoor de un solo uso (Single Access) con una sesión aparte, y desde ahí se hace el Login As.
  */
 async function loginAs(ctx, user, { incognito }) {
   const why = loginAsBlocker(ctx, user);
@@ -260,18 +260,31 @@ async function loginAs(ctx, user, { incognito }) {
       5200
     );
   }
-  const url = `https://${ctx.session.host}/secur/frontdoor.jsp?${new URLSearchParams({ sid: ctx.session.sid, retURL: path })}`;
+  // Reusar tu sid en otra ventana (frontdoor.jsp?sid=) Salesforce lo toma como sesión robada y mata la
+  // de esta ventana. Single Access UI Bridge emite un frontdoor de un solo uso con una sesión aparte.
+  let url = null;
+  let shared = false;
+  try {
+    const res = await ctx.api.request(`/services/oauth2/singleaccess?${new URLSearchParams({ redirect_uri: path.replace(/^\//, "") })}`);
+    url = res?.frontdoor_uri || null;
+  } catch {
+    url = null; // la org o la sesión no admiten Single Access
+  }
+  if (!url) {
+    url = `https://${ctx.session.host}/secur/frontdoor.jsp?${new URLSearchParams({ sid: ctx.session.sid, retURL: path })}`;
+    shared = true;
+  }
   try {
     await chrome.windows.create({ url, incognito: true, focused: true });
-    // frontdoor.jsp reutiliza tu sesión: cerrarla allá (o un Login As que falla y te saca) también la cierra acá.
-    toast(
-      L(
-        "La ventana de incógnito usa tu misma sesión: si cierras sesión ahí, también se cierra en esta ventana.",
-        "The incognito window shares your session: logging out there also logs you out here."
-      ),
-      "info",
-      6000
-    );
+    if (shared)
+      toast(
+        L(
+          "Esta org no permite abrir una sesión aparte: la ventana de incógnito usa tu misma sesión y Salesforce puede cerrarla en esta ventana.",
+          "This org doesn't allow a separate session: the incognito window uses your session and Salesforce may end it in this window."
+        ),
+        "info",
+        7000
+      );
   } catch {
     const allowed = await new Promise((r) => {
       try {
