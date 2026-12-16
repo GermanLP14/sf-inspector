@@ -1,5 +1,6 @@
 // Genera las páginas HTML de las piezas de la Chrome Web Store (capturas con título, promos, ícono).
 // Uso: node make-store-assets.mjs <carpeta-capturas-crudas> <carpeta-html-salida>
+// Las capturas crudas salen de demo/capture.mjs (modo demo con datos ficticios de Acme Corporation).
 // Luego render-store-assets.ps1 las convierte en PNG de 24 bits (sin alfa) en store/.
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
@@ -25,11 +26,11 @@ const page = (w, h, body) => `<!doctype html><html><head><meta charset="utf-8"><
 
 // ───── Capturas 1280×800 con título
 const SHOTS = [
-  ["1-home", "Find anything in your org", "in seconds", "Metadata and records of any Salesforce org, with instant search and filters."],
-  ["2-conflict", "Spot metadata conflicts", "before they bite", "Clashing triggers, flow order, retired automations — why it happens and how to fix it."],
-  ["3-record", "Every field of any record,", "editable in place", "Respects field-level security, sharing and validation rules. Browse related records too."],
-  ["4-soql", "Live SOQL console", "with autocomplete", "Results as you type, query history, and export to Excel, CSV or JSON."],
-  ["5-ide", "Edit Apex & LWC", "and save to your org", "Built-in IDE with syntax colors, compile errors on the exact line, and Validate."],
+  ["1-home", "Your whole org,", "one search away", "30+ metadata types and every record. Type a name, an API name or an Id."],
+  ["2-conflict", "Spot metadata conflicts", "before they bite", "Clashing triggers, flow order, retired automations: why it happens and how to fix it."],
+  ["3-ide", "Edit Apex and LWC", "without leaving the browser", "Compiles in your org like the Developer Console: errors on the exact line, Validate before you save."],
+  ["4-soql", "SOQL with autocomplete", "that knows your schema", "REST and Tooling API, results as you type, query history, and exports of up to 100k rows."],
+  ["5-access", "Who can access this?", "Know in one click.", "Every profile, permission set group and permission set that grants access, with CRUD and active users."],
 ];
 for (const [file, title, accent, sub] of SHOTS) {
   writeFileSync(
@@ -75,9 +76,9 @@ writeFileSync(
         <div style="font-size:56px;font-weight:800;letter-spacing:-.035em">Org<span class="g">Gadget</span></div>
       </div>
       <div style="margin-top:18px;font-size:30px;font-weight:700;line-height:1.2;letter-spacing:-.02em">Your whole Salesforce org,<br><span class="g">one click away</span></div>
-      <div style="margin-top:22px">${["Metadata & records", "Conflict detection", "Live SOQL", "Apex & LWC IDE", "Excel export"].map(chip).join("")}</div>
+      <div style="margin-top:22px">${["Metadata & records", "Conflict detection", "Accessed by", "Apex & LWC IDE", "Live SOQL"].map(chip).join("")}</div>
     </div>
-    <img src="${fileUrl(join(raw, "1-home.png"))}" style="position:absolute;left:700px;top:70px;width:760px;border-radius:16px;
+    <img src="${fileUrl(join(raw, "home-plain.png"))}" style="position:absolute;left:700px;top:70px;width:760px;border-radius:16px;
       transform:perspective(1600px) rotateY(-14deg) rotateX(4deg);transform-origin:left center;
       border:1px solid rgba(255,255,255,.16);box-shadow:0 40px 90px -20px rgba(0,0,0,.8)">`
   )
