@@ -9,14 +9,16 @@ import { launch } from "./cdp.mjs";
 const out = resolve(process.argv[2] || "store-raw");
 const port = Number(process.argv[3]) || 8765;
 mkdirSync(out, { recursive: true });
-const app = (hash = "") => `http://localhost:${port}/app/app.html?host=acme.my.salesforce.com${hash}`;
+const app = (hash = "", side = true) => `http://localhost:${port}/app/app.html?host=acme.my.salesforce.com${side ? "&side=1" : ""}${hash}`;
+// Panel lateral: el ancho y el alto que ocupa dentro del navegador que arma make-store-assets.mjs.
+const SIDE = { width: 440, height: 690 };
 const wait = (ms) => `await new Promise((r) => setTimeout(r, ${ms}));`;
 const row = (re, not) =>
   `[...document.querySelectorAll('#md-scroll tbody tr')].find((t) => ${re}.test(t.textContent)${not ? ` && !${not}.test(t.textContent)` : ""})`;
 
 const SHOTS = {
   // Inicio sin nada abierto (para la marquesina)
-  "home-plain": { hash: "", script: wait(800) },
+  "home-plain": { hash: "", script: wait(800), full: true },
   // 1. Búsqueda global: resultados de muchos tipos a la vez
   "1-home": {
     hash: "",
@@ -32,7 +34,9 @@ const SHOTS = {
   // 3. IDE: Validate con un error de compilación
   "3-ide": {
     hash: "#m=ApexClass",
+    width: 600, // el panel se puede ensanchar: con más ancho el editor gana espacio
     script: `${wait(1500)} ${row("/InvoiceService/", "/Test/")}.querySelector('[data-edit-code]').click(); ${wait(3500)}
+      document.querySelector('[data-group="ApexClass"]')?.click(); ${wait(300)}
       document.querySelector('[data-act="validate"]').click(); ${wait(2500)}
       document.querySelector('#toasts').innerHTML = ''; ${wait(200)}`,
   },
@@ -46,7 +50,7 @@ const SHOTS = {
       inp.value = full; inp.dispatchEvent(new Event('input', { bubbles: true })); ${wait(300)}
       document.querySelector('#q-run').click(); ${wait(1500)}
       const at = full.indexOf("\\nFROM");
-      inp.value = full.slice(0, at) + ", D" + full.slice(at); inp.focus(); inp.setSelectionRange(at + 3, at + 3);
+      inp.value = full.slice(0, at) + ", Di" + full.slice(at); inp.focus(); inp.setSelectionRange(at + 4, at + 4);
       inp.dispatchEvent(new Event('input', { bubbles: true })); ${wait(800)}`,
   },
   // 5. Accessed by de un objeto: perfiles, grupos y permission sets con CRUD y usuarios activos
@@ -58,11 +62,11 @@ const SHOTS = {
 };
 
 const only = process.argv[4]?.split(",");
-for (const [name, { hash, script }] of Object.entries(SHOTS)) {
+for (const [name, { hash, script, full, width }] of Object.entries(SHOTS)) {
   if (only && !only.includes(name)) continue;
-  const page = await launch({ port: 9333 });
+  const page = await launch({ port: 9333, ...(full ? {} : { ...SIDE, width: width || SIDE.width }) });
   try {
-    await page.goto(app(hash), 2500);
+    await page.goto(app(hash, !full), 2500);
     await page.eval(script);
     const misses = await page.eval("return window.__demoMisses || []");
     if (misses.length) console.warn(`${name}: pedidos sin datos demo:\n  ` + misses.join("\n  "));

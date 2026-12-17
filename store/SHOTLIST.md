@@ -1,6 +1,6 @@
 # Store image shotlist
 
-20 promo images for OrgGadget. Same look as the current `store/*.png`: dark gradient background, a headline with one gradient-highlighted phrase, a one-line subhead, and a real screenshot (demo org "Acme Corporation") framed below. Copy is English and written for Salesforce admins and developers: concrete nouns (triggers, FLS, Tooling API), no fluff.
+20 promo images for OrgGadget. Same look as the current `store/*.png`: dark gradient background, a headline with one gradient-highlighted phrase, a one-line subhead, and below it a browser window: a Lightning-style page of the demo org "Acme" on the left and OrgGadget in the side panel on the right, the way it is used day to day (not a full-page app). Copy is English and written for Salesforce admins and developers: concrete nouns (triggers, FLS, Tooling API), no fluff.
 
 **Store limits:** the Chrome Web Store shows at most **5 screenshots** (1280×800 or 640×400), plus a small tile (440×280) and a marquee (1400×560). Edge Add-ons allows up to **10**. The **Tier** column says where each one goes:
 - **C** = Chrome Web Store (5)
@@ -32,10 +32,10 @@
 
 **How the images are made (done for the 5 Chrome shots)**
 1. `node tools/store/demo/serve.mjs`: serves the app in demo mode, with `chrome` and `fetch` mocked by a fictional org "Acme Corporation" (`tools/store/demo/shim.js`, `data.js`). No real org is touched.
-2. `node tools/store/demo/capture.mjs <raw-dir>`: drives headless Edge over the DevTools protocol and saves the raw 1280×800 captures.
-3. `node tools/store/make-store-assets.mjs <raw-dir> <html-dir>`, then `powershell -File tools/store/render-store-assets.ps1 <html-dir> store`: adds headlines and renders 24-bit PNGs.
+2. `node tools/store/demo/capture.mjs <raw-dir>`: drives headless Edge over the DevTools protocol and saves the raw side-panel captures (440×690, or 600 wide for the IDE; `home-plain` stays full-page for the marquee).
+3. `node tools/store/make-store-assets.mjs <raw-dir> <html-dir>`, then `powershell -File tools/store/render-store-assets.ps1 <html-dir> store`: adds headlines, draws the browser with the fake Lightning page (`tools/store/sf-page.mjs`, no Salesforce logos) around the panel capture, and renders 24-bit PNGs.
 
-To add a shot: add its data to `data.js`, a step to `capture.mjs`, and a row to `SHOTS` in `make-store-assets.mjs` and `render-store-assets.ps1`.
+To add a shot: add its data to `data.js`, a step to `capture.mjs`, and a row to `SHOTS` in `make-store-assets.mjs` (with the background page from `sf-page.mjs`) and `render-store-assets.ps1`.
 
 **Promo tiles**
 - Small tile (440×280): the logo + "Your Salesforce org, one click away". Keep the current `promo-small.png`.
