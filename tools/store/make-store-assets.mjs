@@ -5,6 +5,7 @@
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { browserWindow } from "./sf-page.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const raw = resolve(process.argv[2]);
@@ -24,26 +25,29 @@ const page = (w, h, body) => `<!doctype html><html><head><meta charset="utf-8"><
   .g{${GRAD_TEXT}}
 </style></head><body>${body}</body></html>`;
 
-// ───── Capturas 1280×800 con título
+// ───── Capturas 1280×800: título arriba y, debajo, el navegador con una página de la org (Acme,
+// ficticia) a la izquierda y la extensión en el panel lateral a la derecha, como se usa de verdad.
+// [archivo, título, acento, bajada, página de fondo, ancho del panel]
 const SHOTS = [
-  ["1-home", "Your whole org,", "one search away", "30+ metadata types and every record. Type a name, an API name or an Id."],
-  ["2-conflict", "Spot metadata conflicts", "before they bite", "Clashing triggers, flow order, retired automations: why it happens and how to fix it."],
-  ["3-ide", "Edit Apex and LWC", "without leaving the browser", "Compiles in your org like the Developer Console: errors on the exact line, Validate before you save."],
-  ["4-soql", "SOQL with autocomplete", "that knows your schema", "REST and Tooling API, results as you type, query history, and exports of up to 100k rows."],
-  ["5-access", "Who can access this?", "Know in one click.", "Every profile, permission set group and permission set that grants access, with CRUD and active users."],
+  ["1-home", "Your whole org,", "one search away", "30+ metadata types and every record, in a side panel next to the page you're on.", "invoice", 440],
+  ["2-conflict", "Spot metadata conflicts", "before they bite", "Clashing triggers, flow order, retired automations: why it happens and how to fix it.", "account", 440],
+  ["3-ide", "Edit Apex and LWC", "without leaving the browser", "Compiles in your org like the Developer Console: errors on the exact line, Validate before you save.", "apex", 600],
+  ["4-soql", "SOQL with autocomplete", "that knows your schema", "REST and Tooling API, results as you type, query history, and exports of up to 100k rows.", "invoices", 440],
+  ["5-access", "Who can access this?", "Know in one click.", "Every profile, permission set group and permission set that grants access, with CRUD and active users.", "object", 440],
 ];
-for (const [file, title, accent, sub] of SHOTS) {
+const PANEL_H = 690; // alto de las capturas del panel (demo/capture.mjs)
+const WIN_W = 1420; // ancho lógico de la ventana; se escala para ocupar 1200 px
+for (const [file, title, accent, sub, kind, panelWidth] of SHOTS) {
   writeFileSync(
     join(out, `${file}.html`),
     page(
       1280,
       800,
-      `<div style="position:absolute;top:30px;left:0;right:0;text-align:center">
-        <div style="font-size:40px;font-weight:800;letter-spacing:-.025em;line-height:1.1">${title} <span class="g">${accent}</span></div>
-        <div style="margin-top:9px;font-size:18px;color:#c7d2fe">${sub}</div>
+      `<div style="position:absolute;top:22px;left:0;right:0;text-align:center">
+        <div style="font-size:36px;font-weight:800;letter-spacing:-.025em;line-height:1.1">${title} <span class="g">${accent}</span></div>
+        <div style="margin-top:8px;font-size:17px;color:#c7d2fe">${sub}</div>
       </div>
-      <img src="${fileUrl(join(raw, file + ".png"))}" style="position:absolute;left:120px;top:140px;width:1040px;border-radius:14px;
-        border:1px solid rgba(255,255,255,.14);box-shadow:0 34px 80px -24px rgba(0,0,0,.75), 0 0 0 6px rgba(255,255,255,.04)">`
+      ${browserWindow({ kind, panelSrc: fileUrl(join(raw, file + ".png")), panelWidth, panelHeight: PANEL_H, width: WIN_W, iconSvg, left: 40, top: 106, scale: 1200 / WIN_W })}`
     )
   );
 }
