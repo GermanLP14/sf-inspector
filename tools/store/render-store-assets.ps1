@@ -12,7 +12,7 @@ $browser = @(
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 
 $items = [ordered]@{
-  "1-home" = "1280x800"; "2-conflict" = "1280x800"; "3-record" = "1280x800"; "4-soql" = "1280x800"; "5-ide" = "1280x800";
+  "1-home" = "1280x800"; "2-conflict" = "1280x800"; "3-ide" = "1280x800"; "4-soql" = "1280x800"; "5-access" = "1280x800";
   "promo-small" = "440x280"; "promo-marquee" = "1400x560"; "icon-store" = "128x128"
 }
 $tmp = Join-Path $env:TEMP ("orggadget-store-" + [guid]::NewGuid())

@@ -2,7 +2,7 @@
 import { getSessionForHost, listSessions, describeHost, lightningHost, isSalesforceHost } from "../lib/session.js";
 import { SalesforceApi } from "../lib/sfapi.js";
 import { L, lang, setLang, translateStatic } from "../lib/i18n.js";
-import { SIDE_INTENT_KEY, openSidePanel, sidePanelSupported, takeSideIntent } from "../lib/side-panel.js";
+import { SIDE_INTENT_KEY, SIDE_PANEL_PORT, openSidePanel, sidePanelSupported, takeSideIntent } from "../lib/side-panel.js";
 import { $, $$, icon, esc, toast, storage, hydrateIcons, initials, replayAnimation } from "./ui.js";
 import { MetadataView } from "./metadata-view.js";
 import { DataView } from "./data-view.js";
@@ -10,6 +10,8 @@ import { RecordPanel } from "./record-panel.js";
 import { QueryConsole } from "./query-console.js";
 import { CodeIde } from "./code-ide.js";
 import { SchemaBuilder } from "./schema-view.js";
+import { UsersView } from "./users-view.js";
+import { LicensesView } from "./licenses-view.js";
 import { AnalyticsStudio } from "./analytics-view.js";
 
 const SYNC_EVERY_MS = 60 * 1000; // re-sincronización periódica de la lista abierta
@@ -40,14 +42,14 @@ async function boot() {
   if (intent?.hash) history.replaceState(null, "", `${location.pathname}${location.search}${intent.hash}`);
   if (intent?.open) pendingTool = intent.open;
   const requested = intent?.host || params.get("host");
-  let session = requested ? await getSessionForHost(requested) : null;
+  let session = requested ? await getSessionForHost(requested, { verify: true }) : null;
   let host = requested;
   if (!requested) {
     const tabHost = place.side ? await activeTabHost() : null;
-    if (tabHost) session = await getSessionForHost(tabHost);
+    if (tabHost) session = await getSessionForHost(tabHost, { verify: true });
     if (!session) {
       host = await storage.get("lastHost", null);
-      session = host ? await getSessionForHost(host) : null;
+      session = host ? await getSessionForHost(host, { verify: true }) : null;
     }
   }
   if (!session) return showBlocker(host);
@@ -70,6 +72,8 @@ async function boot() {
     setCompact,
     goToData,
     sessionExpired,
+    openLink,
+    goToUsers,
   };
 
   renderOrg({ name: hostInfo.name, user: session.host, kind: hostInfo.kind, kindKey: hostInfo.kindKey });
@@ -77,6 +81,9 @@ async function boot() {
 
   ctx.metadata = new MetadataView(ctx);
   ctx.data = new DataView(ctx);
+  ctx.users = new UsersView(ctx);
+  ctx.licenses = new LicensesView(ctx);
+  $("#li-setup").href = ctx.url("/lightning/setup/CompanyProfileInfo/home");
   ctx.record = new RecordPanel(ctx);
   ctx.console = new QueryConsole(ctx);
   ctx.ide = new CodeIde(ctx);
@@ -87,7 +94,7 @@ async function boot() {
   $("#open-console").addEventListener("click", () => {
     if (mode === "data" && ctx.data.meta) ctx.console.open({ soql: ctx.data.buildSoql(), mode: "data" });
     else if (mode === "metadata" && ctx.metadata.def) ctx.metadata.openConsole();
-    else ctx.console.open({ mode });
+    else ctx.console.open({ mode: mode === "users" || mode === "licenses" ? "data" : mode });
   });
   $("#open-ide").addEventListener("click", () => ctx.ide.openWorkspace());
 
@@ -145,6 +152,39 @@ async function detectPlace() {
     });
   }
   document.body.classList.toggle("side", place.side);
+  if (place.side) buildSideFooter();
+  if (!tab && place.windowId != null) connectSidePanelPort();
+}
+
+/**
+ * El panel lateral le avisa al service worker que está abierto en esta ventana. Así la pestañita
+ * de las páginas de Salesforce lo cierra si ya está abierto. Si el service worker se reinicia,
+ * el puerto se corta y se vuelve a conectar.
+ */
+function connectSidePanelPort() {
+  let port;
+  try {
+    port = chrome.runtime.connect({ name: SIDE_PANEL_PORT });
+  } catch {
+    return; // la extensión se recargó: este panel ya no sirve
+  }
+  port.postMessage({ windowId: place.windowId });
+  port.onMessage.addListener((msg) => msg?.type === "close" && window.close());
+  port.onDisconnect.addListener(() => setTimeout(connectSidePanelPort, 300));
+}
+
+/**
+ * En el panel lateral, la configuración (org, idioma, destino de los enlaces, tema, abrir en pestaña)
+ * va en un pie fijo; arriba quedan solo las herramientas de trabajo.
+ */
+function buildSideFooter() {
+  const foot = document.createElement("footer");
+  foot.className = "side-foot";
+  const tools = document.createElement("div");
+  tools.className = "side-foot-tools";
+  tools.append($("#open-side"), $(".topbar .lang-select"), $("#link-target"), $("#theme-toggle"));
+  foot.append($("#org-switcher"), tools);
+  document.body.append(foot);
 }
 
 /** Pestaña activa de la ventana de esta página (en el panel: la página que está al lado). */
@@ -254,7 +294,7 @@ function watchActiveTab() {
 function bindSync() {
   const syncActive = (minAge) => {
     if (!ctx || document.visibilityState !== "visible") return;
-    (mode === "data" ? ctx.data : ctx.metadata).sync({ minAge });
+    viewFor(mode).sync({ minAge });
   };
   setInterval(() => syncActive(SYNC_EVERY_MS - 1000), SYNC_EVERY_MS);
   document.addEventListener("visibilitychange", () => syncActive(SYNC_ON_RETURN_MS));
@@ -264,12 +304,28 @@ function bindSync() {
 // ───────────────────────────────────────── Navegación
 function parseHash() {
   const h = new URLSearchParams(location.hash.slice(1));
-  return { m: h.get("m"), d: h.get("d") };
+  return { m: h.get("m"), d: h.get("d"), u: h.has("u"), l: h.has("l") };
+}
+
+const VIEWS = {
+  metadata: ["#view-metadata", "#md-picker"],
+  data: ["#view-data", "#dt-picker"],
+  users: ["#view-users", "#us-picker"],
+  licenses: ["#view-licenses", "#li-picker"],
+};
+const MODE_HASH = { users: "u", licenses: "l" }; // modos sin hash propio de su vista
+
+function viewFor(m) {
+  return { data: ctx.data, users: ctx.users, licenses: ctx.licenses }[m] || ctx.metadata;
 }
 
 function route() {
-  const { m, d } = parseHash();
-  if (d) {
+  const { m, d, u, l } = parseHash();
+  if (u) {
+    setMode("users");
+  } else if (l) {
+    setMode("licenses");
+  } else if (d) {
     setMode("data", { skipActivate: true });
     ctx.data.activate();
     if (ctx.data.meta?.name !== d) ctx.data.open(d);
@@ -277,7 +333,7 @@ function route() {
     setMode("metadata", { skipActivate: true });
     if (ctx.metadata.def?.key !== m) ctx.metadata.open(m);
   } else {
-    setMode(mode || settings.mode || "metadata");
+    setMode(mode || (VIEWS[settings.mode] ? settings.mode : "metadata"));
   }
 }
 
@@ -290,6 +346,13 @@ function setCompact(on) {
   document.body.classList.toggle("compact", on);
 }
 
+/** Users filtrado por quienes tienen una licencia (desde la vista de Licencias). */
+function goToUsers(license) {
+  setMode("users", { skipActivate: true });
+  ctx.users.filterByLicense(license);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
 function goToData(objectName) {
   setMode("data", { skipActivate: true });
   ctx.data.activate();
@@ -300,6 +363,7 @@ function goToData(objectName) {
 function bindModes() {
   $$(".mode-switch [data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
   window.addEventListener("resize", positionSlider);
+  document.fonts?.ready.then(positionSlider); // con la fuente cargada cambian los anchos
 }
 
 function setMode(next, { skipActivate = false } = {}) {
@@ -312,28 +376,49 @@ function setMode(next, { skipActivate = false } = {}) {
     b.setAttribute("aria-selected", b.dataset.mode === next);
   });
   positionSlider();
-  $("#md-picker").classList.toggle("hidden", next !== "metadata");
-  $("#dt-picker").classList.toggle("hidden", next !== "data");
-  $("#view-metadata").classList.toggle("hidden", next !== "metadata");
-  $("#view-data").classList.toggle("hidden", next !== "data");
-  $("#hero-sub").textContent =
-    next === "metadata"
-      ? L(
-          "Código, flows, Agentforce, objetos, campos, reglas y más. Elige un tipo y filtra al instante.",
-          "Code, flows, Agentforce, objects, fields, rules and more. Pick a type and filter instantly."
-        )
-      : L(
-          "Records de cualquier objeto, con filtros por nombre, estado, dueño y fechas.",
-          "Records of any object, filtered by name, status, owner and dates."
-        );
-  if (changed) {
-    replayAnimation($(next === "metadata" ? "#view-metadata" : "#view-data"));
-    replayAnimation($(next === "metadata" ? "#md-picker" : "#dt-picker"), "pop-in");
+  for (const [k, [view, picker]] of Object.entries(VIEWS)) {
+    $(view).classList.toggle("hidden", next !== k);
+    $(picker).classList.toggle("hidden", next !== k);
   }
-  if (!skipActivate) (next === "metadata" ? ctx.metadata : ctx.data).activate();
+  if (MODE_HASH[next]) setHash(MODE_HASH[next]);
+  else if (parseHash().u || parseHash().l) setHash("");
+  $("#hero-sub").textContent = {
+    metadata: L(
+      "Código, flows, Agentforce, objetos, campos, reglas y más. Elige un tipo y filtra al instante.",
+      "Code, flows, Agentforce, objects, fields, rules and more. Pick a type and filter instantly."
+    ),
+    data: L("Records de cualquier objeto, con filtros por nombre, estado, dueño y fechas.", "Records of any object, filtered by name, status, owner and dates."),
+    users: L("Busca usuarios, revisa sus permisos e inicia sesión como ellos.", "Find users, review their permissions and log in as them."),
+    licenses: L("Cuántas licencias compró la org, cuántas están en uso y cuántas quedan.", "How many licenses the org bought, how many are in use and how many are left."),
+  }[next];
+  if (changed) {
+    replayAnimation($(VIEWS[next][0]));
+    replayAnimation($(VIEWS[next][1]), "pop-in");
+  }
+  if (!skipActivate) viewFor(next).activate();
+}
+
+/**
+ * Si los modos no entran a lo ancho (p. ej. en el panel lateral), primero se deja el texto solo en el
+ * modo activo y, si aún no alcanza, se muestran solo los íconos (el nombre queda en el tooltip).
+ */
+function fitModeSwitch() {
+  const sw = $("[data-mode]")?.closest(".mode-switch");
+  if (!sw) return;
+  sw.querySelectorAll("[data-mode]").forEach((b) => (b.title ||= b.textContent.trim()));
+  const box = sw.parentElement;
+  const css = getComputedStyle(box);
+  const avail = box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+  const fits = () => sw.scrollWidth <= Math.min(avail, sw.clientWidth + 1);
+  sw.classList.remove("fit-active", "fit-icons");
+  if (fits()) return;
+  sw.classList.add("fit-active");
+  if (fits()) return;
+  sw.classList.replace("fit-active", "fit-icons");
 }
 
 function positionSlider() {
+  fitModeSwitch();
   const active = $(".mode-switch [data-mode].active");
   const slider = $(".mode-slider");
   if (!active || !slider) return;
@@ -367,9 +452,9 @@ function bindGlobal() {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
     if (e.key === "/" && !typing) {
       e.preventDefault();
-      (mode === "data" ? ctx.data.picker : ctx.metadata.picker).focus();
+      viewFor(mode).picker.focus();
     }
-    if (!typing && e.altKey && (e.key === "1" || e.key === "2")) setMode(e.key === "1" ? "metadata" : "data");
+    if (!typing && e.altKey && ["1", "2", "3", "4"].includes(e.key)) setMode({ 1: "metadata", 2: "data", 3: "users", 4: "licenses" }[e.key]);
     if (e.altKey && e.key.toLowerCase() === "q") {
       e.preventDefault();
       $("#open-console").click();
@@ -601,7 +686,7 @@ function recoverFromActiveTab(expired) {
   const deadSid = expired ? ctx?.session.sid : null; // la cookie de una sesión expirada puede seguir ahí
   const check = async () => {
     const host = await activeTabHost();
-    const session = host ? await getSessionForHost(host) : null;
+    const session = host ? await getSessionForHost(host, { verify: true }) : null;
     if (session && session.sid !== deadSid) switchOrg(session.host);
   };
   chrome.tabs.onActivated.addListener((info) => info.windowId === place.windowId && check());

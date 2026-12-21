@@ -5,6 +5,7 @@ import { analyzeMetadata } from "../lib/conflicts.js";
 import { L, locale } from "../lib/i18n.js";
 import { Combobox, MultiSelect } from "./combobox.js";
 import { ConflictDrawer } from "./conflict-drawer.js";
+import { AccessPanel, accessModeFor } from "./access-view.js";
 import { canEditCode } from "./code-ide.js";
 import {
   $,
@@ -40,6 +41,7 @@ export class MetadataView {
     this.cache = new Map();
     this.pendingLoads = new Map();
     this.drawer = new ConflictDrawer(ctx);
+    this.access = new AccessPanel(ctx);
     this.def = null;
     this.rows = [];
     this.filtered = [];
@@ -182,6 +184,8 @@ export class MetadataView {
         this.drawer.open(this.rows[Number(healthBtn.dataset.health)], this.def, this.rows.analysis);
         return;
       }
+      const acc = e.target.closest("[data-access]");
+      if (acc) return this.access.open(this.def, this.rows[Number(acc.dataset.access)]);
       const objBtn = e.target.closest("[data-filter-object]");
       if (objBtn) {
         this.objectFilter.setValue(objBtn.dataset.filterObject);
@@ -218,6 +222,8 @@ export class MetadataView {
       card.style.setProperty("--mx", `${e.clientX - r.left}px`);
       card.style.setProperty("--my", `${e.clientY - r.top}px`);
     });
+
+    window.addEventListener("resize", debounce(() => this.fitTable(), 120));
 
     new IntersectionObserver(
       (entries) => {
@@ -279,6 +285,7 @@ export class MetadataView {
 
   /** Llamado cuando el usuario vuelve a la pestaña Metadata. */
   activate() {
+    requestAnimationFrame(() => this.fitTable()); // el ancho pudo cambiar mientras estaba oculta
     if (this.def) {
       this.ctx.setHash(`m=${this.def.key}`);
       this.ctx.setCompact(true);
@@ -761,6 +768,7 @@ export class MetadataView {
     const slice = this.filtered.slice(start, start + count);
     this.el.tbody.insertAdjacentHTML("beforeend", slice.map((r, i) => this.rowHtml(r, i)).join(""));
     this.rendered += slice.length;
+    if (start === 0) this.fitTable();
     const total = this.filtered.length;
     this.el.foot.innerHTML = total
       ? `<span>${L("Mostrando", "Showing")} <b>${fmt(this.rendered)}</b> ${L("de", "of")} <b>${fmt(total)}</b>${
@@ -769,10 +777,54 @@ export class MetadataView {
       : "";
   }
 
+  /** Botones de la fila: en la última columna, o debajo del nombre cuando la tabla no entra a lo ancho. */
+  actionsHtml(r, href) {
+    return `            ${
+              canEditCode(this.def.key)
+                ? `<button class="row-btn code" data-edit-code="${r._i}" title="${esc(L("Abrir en el IDE (ver y editar código)", "Open in the IDE (view and edit code)"))}">${icon("code")}</button>`
+                : ""
+            }
+            ${
+              this.def.key === "Report"
+                ? `<button class="row-btn analytics" data-open-report="${esc(r.id)}" title="${esc(L("Ver y editar en OrgGadget", "View and edit in OrgGadget"))}">${icon("bar-chart")}</button>`
+                : this.def.key === "Dashboard"
+                  ? `<button class="row-btn analytics" data-open-dash="${esc(r.id)}" title="${esc(L("Ver y editar en OrgGadget", "View and edit in OrgGadget"))}">${icon("gauge")}</button>`
+                  : ""
+            }
+            ${
+              this.def.key === "CustomObject"
+                ? `<button class="row-btn schema" data-schema="${esc(r.name)}" title="${esc(L("Ver relaciones (schema)", "View relationships (schema)"))}">${icon("share")}</button>`
+                : ""
+            }
+            ${
+              r.dataObject
+                ? `<button class="row-btn" data-goto-data="${esc(r.dataObject)}" title="${esc(
+                    L(`Ver registros de ${r.name}`, `View ${r.name} records`)
+                  )}">${icon("database")}</button>`
+                : ""
+            }
+            ${
+              accessModeFor(this.def.key)
+                ? `<button class="row-btn access" data-access="${r._i}" title="${esc(L("Accedido por: qué perfiles y permission sets dan acceso", "Accessed by: which profiles and permission sets grant access"))}">${icon("shield-check")}</button>`
+                : ""
+            }
+            <button class="row-btn" data-copy="${esc(r.name)}" title="${esc(L("Copiar nombre", "Copy name"))}">${icon("copy")}</button>
+            ${href ? `<a class="row-btn" data-sf href="${esc(href)}" title="${esc(L("Abrir en Salesforce", "Open in Salesforce"))}">${icon("external")}</a>` : ""}`;
+  }
+
+  /** Si la tabla no entra a lo ancho (p. ej. en el panel lateral), las acciones pasan debajo del nombre. */
+  fitTable() {
+    const sc = $("#md-scroll");
+    if (!sc || !sc.clientWidth || !this.el.tbody.rows.length) return; // oculta: se mide al volver
+    sc.classList.remove("acts-below");
+    if (sc.scrollWidth > sc.clientWidth + 1) sc.classList.add("acts-below");
+  }
+
   rowHtml(r, i) {
     const q = this.state.q;
     const href = r.url ? this.ctx.url(r.url) : null;
     const isNew = r._new && Date.now() - r._new < NEW_HIGHLIGHT_MS;
+    const acts = this.actionsHtml(r, href);
     const cells = this.cols.map((c) => {
       switch (c.key) {
         case "name":
@@ -790,6 +842,7 @@ export class MetadataView {
                     .join("")}</div>`
                 : ""
             }
+            <div class="row-acts-below">${acts}</div>
           </div></td>`;
         case "object":
           return `<td>${
@@ -814,34 +867,7 @@ export class MetadataView {
             r.lastModifiedBy ? `<span class="by">${L("por", "by")} ${esc(r.lastModifiedBy)}</span>` : ""
           }</td>`;
         default:
-          return `<td class="c-actions">
-            ${
-              canEditCode(this.def.key)
-                ? `<button class="row-btn code" data-edit-code="${r._i}" title="${esc(L("Abrir en el IDE (ver y editar código)", "Open in the IDE (view and edit code)"))}">${icon("code")}</button>`
-                : ""
-            }
-            ${
-              this.def.key === "Report"
-                ? `<button class="row-btn analytics" data-open-report="${esc(r.id)}" title="${esc(L("Ver y editar en OrgGadget", "View and edit in OrgGadget"))}">${icon("bar-chart")}</button>`
-                : this.def.key === "Dashboard"
-                  ? `<button class="row-btn analytics" data-open-dash="${esc(r.id)}" title="${esc(L("Ver y editar en OrgGadget", "View and edit in OrgGadget"))}">${icon("gauge")}</button>`
-                  : ""
-            }
-            ${
-              this.def.key === "CustomObject"
-                ? `<button class="row-btn schema" data-schema="${esc(r.name)}" title="${esc(L("Ver relaciones (schema)", "View relationships (schema)"))}">${icon("share")}</button>`
-                : ""
-            }
-            ${
-              r.dataObject
-                ? `<button class="row-btn" data-goto-data="${esc(r.dataObject)}" title="${esc(
-                    L(`Ver registros de ${r.name}`, `View ${r.name} records`)
-                  )}">${icon("database")}</button>`
-                : ""
-            }
-            <button class="row-btn" data-copy="${esc(r.name)}" title="${esc(L("Copiar nombre", "Copy name"))}">${icon("copy")}</button>
-            ${href ? `<a class="row-btn" data-sf href="${esc(href)}" title="${esc(L("Abrir en Salesforce", "Open in Salesforce"))}">${icon("external")}</a>` : ""}
-          </td>`;
+          return `<td class="c-actions">${acts}</td>`;
       }
     });
     return `<tr style="--i:${i}" class="${isNew ? "is-new" : ""} ${r._flash ? "is-updated" : ""}">${cells.join("")}</tr>`;

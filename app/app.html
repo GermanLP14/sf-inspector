@@ -72,16 +72,20 @@
         <span class="mode-slider"></span>
         <button type="button" role="tab" data-mode="metadata"><i data-icon="grid"></i><span>Metadata</span></button>
         <button type="button" role="tab" data-mode="data"><i data-icon="database"></i><span>Data</span></button>
+        <button type="button" role="tab" data-mode="users"><i data-icon="users"></i><span>Users</span></button>
+        <button type="button" role="tab" data-mode="licenses"><i data-icon="key"></i><span data-en="Licenses">Licencias</span></button>
       </div>
 
       <div class="picker-wrap">
         <div id="md-picker"></div>
         <div id="dt-picker" class="hidden"></div>
+        <div id="us-picker" class="hidden"></div>
+        <div id="li-picker" class="hidden"></div>
         <div class="picker-hint">
           <span><kbd>/</kbd> <span data-en="search">buscar</span></span>
           <span><kbd>↑</kbd><kbd>↓</kbd> <span data-en="navigate">navegar</span></span>
           <span><kbd>Enter</kbd> <span data-en="open">abrir</span></span>
-          <span><kbd>Alt</kbd>+<kbd>1</kbd>/<kbd>2</kbd> <span data-en="switch mode">cambiar modo</span></span>
+          <span><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>4</kbd> <span data-en="switch mode">cambiar modo</span></span>
         </div>
       </div>
     </section>
@@ -219,7 +223,73 @@
         </div>
       </div>
     </section>
+
+    <!-- ───────────── USERS ───────────── -->
+    <section id="view-users" class="view hidden">
+      <div class="results">
+        <div class="results-head">
+          <div class="rh-ico" style="--c:#64748b"><i data-icon="users"></i></div>
+          <div class="rh-title">
+            <h2 data-en="Users">Usuarios</h2>
+            <p id="us-subtitle"></p>
+          </div>
+          <div class="rh-count"><span id="us-count" class="count-num">0</span><span data-en="users">usuarios</span></div>
+          <button class="icon-btn" id="us-refresh" type="button" title="Actualizar" data-en-title="Refresh"><i data-icon="refresh"></i></button>
+        </div>
+        <div class="toolbar">
+          <div class="toolbar-row">
+            <label class="field"><i data-icon="filter"></i>
+              <select id="us-type">
+                <option value="" data-en="All types">Todos los tipos</option>
+                <option value="internal" data-en="Internal">Internos</option>
+                <option value="external" data-en="External (community, portal)">Externos (comunidad, portal)</option>
+              </select>
+            </label>
+            <label class="switch"><input type="checkbox" id="us-active" checked><span class="track"></span><span data-en="Active only">Solo activos</span></label>
+            <div id="us-license"></div>
+          </div>
+        </div>
+        <div class="table-card us-card"><div id="us-list" class="us-list"></div></div>
+        <p class="home-note"><i data-icon="lock"></i><span data-en="Login As uses Salesforce's own mechanism: your org must allow it and your user needs permission to do it.">Login As usa el mecanismo de Salesforce: tu org debe permitirlo y tu usuario necesita permiso para hacerlo.</span></p>
+      </div>
+    </section>
+
+    <!-- ───────────── LICENSES ───────────── -->
+    <section id="view-licenses" class="view hidden">
+      <div class="results">
+        <div class="results-head">
+          <div class="rh-ico" style="--c:#f59e0b"><i data-icon="key"></i></div>
+          <div class="rh-title">
+            <h2 data-en="Licenses">Licencias</h2>
+            <p id="li-subtitle"></p>
+          </div>
+          <div class="rh-count"><span id="li-count" class="count-num">0</span><span data-en="licenses">licencias</span></div>
+          <a class="ghost-btn" id="li-setup" data-sf href="#"><i data-icon="external"></i><span data-en="View in Setup">Ver en Setup</span></a>
+          <button class="icon-btn" id="li-refresh" type="button" title="Actualizar" data-en-title="Refresh"><i data-icon="refresh"></i></button>
+        </div>
+        <div class="li-kpis" id="li-kpis"></div>
+        <div class="toolbar"><div class="toolbar-row li-filters" id="li-filters"></div></div>
+        <div id="li-list" class="li-list"></div>
+      </div>
+    </section>
   </main>
+
+  <div id="user" class="drawer user-drawer hidden">
+    <div class="drawer-backdrop" id="user-backdrop"></div>
+    <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="User">
+      <header class="drawer-head us-head" id="user-head"></header>
+      <div class="sch-tabs us-tabs" id="user-tabs"></div>
+      <div class="drawer-body us-body" id="user-body"></div>
+    </aside>
+  </div>
+
+  <div id="access" class="drawer user-drawer access-drawer hidden">
+    <div class="drawer-backdrop" id="access-backdrop"></div>
+    <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="Accessed by">
+      <header class="drawer-head ac-head" id="access-head"></header>
+      <div class="drawer-body us-body ac-body" id="access-body"></div>
+    </aside>
+  </div>
 
   <div id="blocker" class="blocker hidden">
     <div class="blocker-card">
