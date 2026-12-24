@@ -46,6 +46,14 @@ const OBJ_PERMS = [
   ["PermissionsModifyAllRecords", L("Modificar todos", "Modify All"), "MA"],
 ];
 
+// Task y Event no tienen filas en ObjectPermissions: su acceso sale de permisos de sistema.
+const ACTIVITY_ACCESS = ["ActivitiesAccess", L("Acceder a actividades", "Access Activities")];
+const ACTIVITIES = [
+  ["Task", "EditTask", L("Editar tareas", "Edit Tasks")],
+  ["Event", "EditEvent", L("Editar eventos", "Edit Events")],
+];
+const ACTIVITY_FIELDS = [ACTIVITY_ACCESS, ...ACTIVITIES.map(([, k]) => [k])].map(([k]) => `Permissions${k}`);
+
 const userTypeLabel = (t) =>
   ({
     Standard: L("Interno", "Internal"),
@@ -405,7 +413,7 @@ class UserPanel {
         .describe("PermissionSet")
         .then((d) => {
           const have = new Set(d.fields.map((f) => f.name));
-          return SYSTEM_PERMS.map(([k]) => `Permissions${k}`).filter((f) => have.has(f));
+          return [...SYSTEM_PERMS.map(([k]) => `Permissions${k}`), ...ACTIVITY_FIELDS].filter((f) => have.has(f));
         })
         .catch(() => []);
     }
@@ -434,7 +442,7 @@ class UserPanel {
     const tabs = [
       ["summary", L("Resumen", "Summary"), null],
       ["permsets", "Permission sets", nPs],
-      ["objects", L("Objetos", "Objects"), this.objPerms ? this.objPerms.length : null],
+      ["objects", L("Objetos", "Objects"), this.objPerms ? this.objPerms.filter((o) => o.from.PermissionsRead).length : null],
       ["groups", L("Grupos", "Groups"), this.groups ? this.groups.length : null],
     ];
     this.el.tabs.innerHTML = tabs
@@ -566,7 +574,8 @@ class UserPanel {
           for (const [f] of OBJ_PERMS) if (r[f]) (o.from[f] ||= []).push(names.get(r.ParentId) || r.ParentId);
           byObj.set(r.SobjectType, o);
         }
-        this.objPerms = [...byObj.values()].filter((o) => o.from.PermissionsRead).sort((a, b) => a.name.localeCompare(b.name));
+        const activities = this.activityPerms();
+        this.objPerms = [...[...byObj.values()].filter((o) => o.from.PermissionsRead), ...activities].sort((a, b) => a.name.localeCompare(b.name));
       } catch (e) {
         if (token !== this.token) return;
         if (e.status === 401) return this.ctx.sessionExpired();
@@ -576,10 +585,48 @@ class UserPanel {
       if (this.tab !== "objects") return;
       return this.render(); // actualiza el contador de la pestaña
     }
-    this.el.body.innerHTML = `<label class="sch-search us-q">${icon("search")}<input type="text" data-uq value="${esc(this.q)}" placeholder="${esc(
+    this.el.body.innerHTML = `${this.allDataHtml()}<label class="sch-search us-q">${icon("search")}<input type="text" data-uq value="${esc(this.q)}" placeholder="${esc(
       L("Buscar objeto…", "Search object…")
     )}" spellcheck="false" autocomplete="off"></label><div data-ulist></div>`;
     this.renderList();
+  }
+
+  /** De dónde sale un permiso de sistema: ["Permiso · Perfil X", …]. */
+  systemSources(key, label) {
+    return (this.data.permSets || []).filter((p) => p[`Permissions${key}`]).map((p) => `${label} · ${this.sourceName(p)}`);
+  }
+
+  /** Filas de Task y Event según los permisos de sistema. Vacío si no se pudieron leer. */
+  activityPerms() {
+    const { permSets, fields } = this.data;
+    if (!permSets) return [];
+    const modifyAll = this.systemSources("ModifyAllData", L("Modificar todos los datos", "Modify All Data"));
+    const viewAll = [...this.systemSources("ViewAllData", L("Ver todos los datos", "View All Data")), ...modifyAll];
+    const access = this.systemSources(...ACTIVITY_ACCESS);
+    return ACTIVITIES.filter(([, key]) => fields.includes(`Permissions${key}`)).map(([name, key, label]) => {
+      const edit = this.systemSources(key, label);
+      const all = {
+        PermissionsRead: fields.includes(ACTIVITY_FIELDS[0]) ? access : edit,
+        PermissionsCreate: edit,
+        PermissionsEdit: edit,
+        PermissionsDelete: edit,
+        PermissionsViewAllRecords: viewAll,
+        PermissionsModifyAllRecords: modifyAll,
+      };
+      return { name, activity: true, from: Object.fromEntries(Object.entries(all).filter(([, v]) => v.length)) };
+    });
+  }
+
+  /** Aviso cuando el usuario ve o modifica todo sin importar los permisos por objeto. */
+  allDataHtml() {
+    const modify = this.systemSources("ModifyAllData", L("Modificar todos los datos", "Modify All Data"));
+    const from = modify.length ? modify : this.systemSources("ViewAllData", L("Ver todos los datos", "View All Data"));
+    if (!from.length) return "";
+    return `<div class="us-all">${icon("alert")}<div><b>${esc(
+      modify.length
+        ? L("Puede ver y modificar todos los datos de la org", "Can view and modify all data in the org")
+        : L("Puede ver todos los datos de la org", "Can view all data in the org")
+    )}</b><span>${esc(L("También en objetos que no aparecen en esta lista.", "Including objects that aren't in this list."))} ${esc(from.join(", "))}</span></div></div>`;
   }
 
   async renderGroups() {
@@ -622,6 +669,7 @@ class UserPanel {
     if (!box || !this.objPerms) return;
     const q = this.q.trim().toLowerCase();
     const list = this.objPerms.filter((o) => !q || o.name.toLowerCase().includes(q));
+    const readable = list.filter((o) => o.from.PermissionsRead).length.toLocaleString(locale);
     box.innerHTML = list.length
       ? `<table class="us-obj"><thead><tr><th>${esc(L("Objeto", "Object"))}</th>${OBJ_PERMS.map(([, l, s]) => `<th title="${esc(l)}">${s}</th>`).join("")}</tr></thead><tbody>${list
           .map(
@@ -633,10 +681,19 @@ class UserPanel {
           )
           .join("")}</tbody></table><p class="us-note">${esc(
           L(
-            `${list.length.toLocaleString(locale)} objetos con acceso de lectura. Pasa el mouse sobre un permiso para ver de dónde viene.`,
-            `${list.length.toLocaleString(locale)} objects with read access. Hover a permission to see where it comes from.`
+            `${readable} objetos con acceso de lectura. Pasa el mouse sobre un permiso para ver de dónde viene.`,
+            `${readable} objects with read access. Hover a permission to see where it comes from.`
           )
-        )}</p>`
+        )}</p>${
+          list.some((o) => o.activity)
+            ? `<p class="us-note">${esc(
+                L(
+                  "Task y Event dependen de permisos de sistema, no de permisos de objeto. Qué registros ve depende además de a quién están asignados y del acceso al registro relacionado.",
+                  "Task and Event depend on system permissions, not object permissions. Which records the user sees also depends on who they're assigned to and on access to the related record."
+                )
+              )}</p>`
+            : ""
+        }`
       : `<div class="sch-none">${esc(L("Nada coincide", "Nothing matches"))}</div>`;
   }
 
